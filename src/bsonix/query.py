@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, Self
 
 from .expr import Expr, Query, Sort
+from .session import current_session
 
 if TYPE_CHECKING:
     from .document import Document
@@ -55,7 +56,9 @@ class FindQuery[D: "Document"]:
             options["skip"] = self._skip
         if self._limit:
             options["limit"] = self._limit
-        return await self._model.__bsonix_collection__().count_documents(self._query, **options)
+        return await self._model.__bsonix_collection__().count_documents(
+            self._query, session=current_session(), **options
+        )
 
     async def __aiter__(self) -> AsyncIterator[D]:
         build = self._model.from_raw
@@ -64,5 +67,5 @@ class FindQuery[D: "Document"]:
 
     def _cursor(self) -> Any:  # noqa: ANN401
         return self._model.__bsonix_collection__().find(
-            self._query, sort=self._sort or None, skip=self._skip, limit=self._limit
+            self._query, sort=self._sort or None, skip=self._skip, limit=self._limit, session=current_session()
         )

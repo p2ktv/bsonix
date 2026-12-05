@@ -40,18 +40,23 @@ await warn.save()
   don't set.
 - `save()` tracks changes: a loaded document writes only the fields that were assigned, or read as lists or
   embedded documents (which can change in place), so concurrent updates to other fields survive.
+- Transactions without passing sessions around: every call inside `async with transaction():` joins it.
+  `run_in_transaction(fn)` retries on transient errors.
+- Change streams: `async for change in Warn.watch(Warn.guild == 1)` yields typed `Change[Warn]` objects,
+  resumable with `resume_after=change.token`.
+- Migrations: numbered steps applied once per database, with a lock so processes starting together don't race.
 - Embedded documents (`EmbeddedDocument`), enums, literals, unions, lists and dicts.
 - Python 3.12+, PyMongo 4.13+.
 
-Status: pre-alpha (0.2). The roadmap: transactions, change streams and
-migrations (0.3), compiled codecs and request coalescing (0.4), JSON Schema export (0.5), stable API (1.0).
+Status: pre-alpha (0.3). The roadmap: compiled codecs and request coalescing (0.4), JSON Schema export (0.5), stable API (1.0).
 
 ## Development
 
 ```bash
 uv sync
 uv run pytest                                   # unit tests
-BSONIX_TEST_URI=mongodb://localhost:27017 uv run pytest tests/integration
+scripts/mongo.sh start                          # downloads MongoDB once, starts a one-node replica set
+BSONIX_TEST_URI="mongodb://127.0.0.1:27027/?replicaSet=rs0" uv run pytest
 uv run ruff check . && uv run ruff format --check .
 uv run basedpyright && uv run mypy              # both strict; tests/typing pins the public types
 ```

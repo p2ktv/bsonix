@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar, Self, cast
 
 from pymongo import ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.errors import DuplicateKeyError as PyMongoDuplicateKeyError
 
+from .changes import ChangeStream, Operation, change_pipeline
 from .client import collection_of
 from .codec import encode
 from .errors import DocumentNotFound, DuplicateKeyError
@@ -15,6 +16,7 @@ from .expr import Filter, Query, compile_filters
 from .index import Index
 from .model import Model, is_coroutine_function
 from .query import FindQuery
+from .session import current_session
 from .update import Update, compile_updates
 
 
@@ -46,27 +48,27 @@ class Document(Model):
 
     @classmethod
     async def find_one(cls, *filters: Filter[Self]) -> Self | None:
-        raw = await cls.__bsonix_collection__().find_one(compile_filters(filters))
+        raw = await cls.__bsonix_collection__().find_one(compile_filters(filters), session=current_session())
         return None if raw is None else cls.from_raw(raw)
 
     @classmethod
     async def get(cls, pk: object) -> Self:
         """Return the document with this `_id`; raise `DocumentNotFound` if there is none."""
-        raw = await cls.__bsonix_collection__().find_one({"_id": pk})
+        raw = await cls.__bsonix_collection__().find_one({"_id": pk}, session=current_session())
         if raw is None:
             raise DocumentNotFound(f"No {cls.__name__} with _id {pk!r}")
         return cls.from_raw(raw)
 
     @classmethod
     async def count(cls, *filters: Filter[Self]) -> int:
-        return await cls.__bsonix_collection__().count_documents(compile_filters(filters))
+        return await cls.__bsonix_collection__().count_documents(compile_filters(filters), session=current_session())
 
     @classmethod
     async def delete_many(cls, *filters: Filter[Self]) -> int:
         """Delete every matching document and return how many went. Without filters nothing is deleted."""
         if not filters:
             raise ValueError("delete_many() needs a filter; use Filter.raw({}) to delete everything")
-        result = await cls.__bsonix_collection__().delete_many(compile_filters(filters))
+        result = await cls.__bsonix_collection__().delete_many(compile_filters(filters), session=current_session())
         return result.deleted_count
 
     @classmethod
@@ -76,7 +78,9 @@ class Document(Model):
             await doc._before_save()
         if docs:
             try:
-                await cls.__bsonix_collection__().insert_many([doc._data for doc in docs], ordered=False)
+                await cls.__bsonix_collection__().insert_many(
+                    [doc._data for doc in docs], ordered=False, session=current_session()
+                )
             except PyMongoDuplicateKeyError as exc:
                 raise DuplicateKeyError(str(exc)) from exc
             for doc in docs:
@@ -91,7 +95,9 @@ class Document(Model):
         """
         query, update = cls._update_parts(where, updates, upsert=upsert)
         try:
-            result = await cls.__bsonix_collection__().update_one(query, update, upsert=upsert)
+            result = await cls.__bsonix_collection__().update_one(
+                query, update, upsert=upsert, session=current_session()
+            )
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         return result.matched_count == 1 or result.upserted_id is not None
@@ -101,7 +107,7 @@ class Document(Model):
         """Apply the updates to every match and return how many changed. Use `Filter.raw({})` to update all."""
         query, update = cls._update_parts(where, updates, upsert=False)
         try:
-            result = await cls.__bsonix_collection__().update_many(query, update)
+            result = await cls.__bsonix_collection__().update_many(query, update, session=current_session())
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         return result.modified_count
@@ -114,7 +120,7 @@ class Document(Model):
         query, update = cls._update_parts(where, updates, upsert=upsert)
         try:
             raw = await cls.__bsonix_collection__().find_one_and_update(
-                query, update, upsert=upsert, return_document=ReturnDocument.AFTER
+                query, update, upsert=upsert, return_document=ReturnDocument.AFTER, session=current_session()
             )
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
@@ -130,6 +136,23 @@ class Document(Model):
             if defaults:
                 update["$setOnInsert"] = defaults
         return where.query, update
+
+    @classmethod
+    def watch(
+        cls,
+        *filters: Filter[Self],
+        operations: Sequence[Operation] | None = None,
+        resume_after: Mapping[str, Any] | None = None,
+    ) -> ChangeStream[Self]:
+        """Stream changes to this collection: `async for change in Warn.watch(Warn.guild == 1): ...`.
+
+        Filters match the document after the change, so deletes (which have none) only arrive without filters.
+        Needs a replica set or sharded cluster.
+        """
+        options: dict[str, Any] = {"full_document": "updateLookup"}
+        if resume_after is not None:
+            options["resume_after"] = resume_after
+        return ChangeStream(cls, change_pipeline(compile_filters(filters), operations), options)
 
     @classmethod
     async def sync_indexes(cls) -> list[str]:
@@ -150,7 +173,7 @@ class Document(Model):
         """Validate and insert; the generated `_id` is stored on the document."""
         await self._before_save()
         try:
-            result = await self.__bsonix_collection__().insert_one(self._data)
+            result = await self.__bsonix_collection__().insert_one(self._data, session=current_session())
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         self._data["_id"] = result.inserted_id
@@ -171,11 +194,11 @@ class Document(Model):
         collection = self.__bsonix_collection__()
         try:
             if changed is None:
-                await collection.replace_one({"_id": self.pk}, self._data, upsert=True)
+                await collection.replace_one({"_id": self.pk}, self._data, upsert=True, session=current_session())
             elif changed:
                 data = self._data
                 fields = {key: data[key] for key in changed if key in data}
-                result = await collection.update_one({"_id": self.pk}, {"$set": fields})
+                result = await collection.update_one({"_id": self.pk}, {"$set": fields}, session=current_session())
                 if result.matched_count == 0:
                     raise DocumentNotFound(f"{type(self).__name__} {self.pk!r} was deleted before save()")
         except PyMongoDuplicateKeyError as exc:
@@ -201,7 +224,7 @@ class Document(Model):
         """Delete this document by `_id`; returns whether it existed."""
         if self.pk is None:
             return False
-        result = await self.__bsonix_collection__().delete_one({"_id": self.pk})
+        result = await self.__bsonix_collection__().delete_one({"_id": self.pk}, session=current_session())
         return result.deleted_count == 1
 
     async def reload(self) -> Self:

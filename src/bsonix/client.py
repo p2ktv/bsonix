@@ -8,6 +8,7 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
 
 from .errors import NotConnectedError
+from .session import set_default_client
 
 if TYPE_CHECKING:
     from .document import Document
@@ -43,6 +44,8 @@ async def connect(
 def bind(database: AsyncDatabase[dict[str, Any]], models: Iterable[type[Document]]) -> list[type[Document]]:
     """Register `models` on an existing database without connecting; returns them."""
     registered = list(models)
+    # Fakes in tests have no client; transactions then need `client=`.
+    set_default_client(getattr(database, "client", None))
     for model in registered:
         _collections[model] = database[model.__bsonix_collection_name__]
     return registered
@@ -54,6 +57,7 @@ async def disconnect() -> None:
         await client.close()
     _clients.clear()
     _collections.clear()
+    set_default_client(None)
 
 
 def collection_of(model: type[Document]) -> AsyncCollection[dict[str, Any]]:

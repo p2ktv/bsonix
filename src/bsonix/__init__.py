@@ -1,3 +1,5 @@
+from .changes import Change as Change
+from .changes import ChangeStream as ChangeStream
 from .client import bind as bind
 from .client import connect as connect
 from .client import disconnect as disconnect
@@ -18,6 +20,9 @@ from .errors import (
     DuplicateKeyError as DuplicateKeyError,
 )
 from .errors import (
+    MigrationLockedError as MigrationLockedError,
+)
+from .errors import (
     MissingFieldError as MissingFieldError,
 )
 from .errors import (
@@ -32,6 +37,8 @@ from .expr import Sort as Sort
 from .fields import Field as Field
 from .fields import field as field
 from .index import Index as Index
+from .migrations import Migration as Migration
+from .migrations import Migrations as Migrations
 from .model import (
     EmbeddedDocument as EmbeddedDocument,
 )
@@ -45,6 +52,9 @@ from .model import (
     validator as validator,
 )
 from .query import FindQuery as FindQuery
+from .session import current_session as current_session
+from .session import run_in_transaction as run_in_transaction
+from .session import transaction as transaction
 from .update import Update as Update
 
-__version__ = "0.2.0.dev0"
+__version__ = "0.3.0.dev0"

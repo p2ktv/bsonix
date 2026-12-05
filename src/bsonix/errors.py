@@ -29,3 +29,7 @@ class ValidationError(BsonixError, ValueError):
 
 class MissingFieldError(BsonixError, AttributeError):
     """A stored document lacks a field that has no default."""
+
+
+class MigrationLockedError(BsonixError):
+    """Another process held the migration lock for longer than `apply()` waited."""

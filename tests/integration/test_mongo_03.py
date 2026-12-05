@@ -1,0 +1,116 @@
+# Transactions, change streams and migrations need a replica set:
+# BSONIX_TEST_URI="mongodb://127.0.0.1:27027/?replicaSet=rs0" uv run pytest tests/integration
+from __future__ import annotations
+
+import asyncio
+import datetime
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from pymongo import AsyncMongoClient
+from pymongo.asynchronous.database import AsyncDatabase
+
+from bsonix import Change, MigrationLockedError, Migrations, connect, disconnect, run_in_transaction, transaction
+from tests.models import Config, Warn
+
+URI = os.environ.get("BSONIX_TEST_URI")
+pytestmark = pytest.mark.skipif(URI is None, reason="BSONIX_TEST_URI is not set")
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[AsyncDatabase[dict[str, Any]]]:
+    assert URI is not None
+    name = f"bsonix_test_{uuid4().hex[:8]}"
+    database = await connect(URI, database=name, models=[Warn, Config], create_indexes=True)
+    yield database
+    client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(URI)
+    await client.drop_database(name)
+    await client.close()
+    await disconnect()
+
+
+async def test_transaction_commits_and_aborts(db: AsyncDatabase[dict[str, Any]]) -> None:
+    async with transaction():
+        await Warn(guild=1, user=1).insert()
+        await Config(id="g").insert()
+        # Outside the transaction the insert isn't visible yet.
+        outside: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(URI)
+        assert await outside[db.name]["warns"].count_documents({}) == 0
+        await outside.close()
+    assert await Warn.count() == 1
+
+    with pytest.raises(RuntimeError):
+        async with transaction():
+            await Warn(guild=1, user=2).insert()
+            async with transaction():  # joins the outer one
+                await Config(id="h").insert()
+            raise RuntimeError
+    assert (await Warn.count(), await Config.count()) == (1, 1)
+
+
+async def test_run_in_transaction_returns_the_result(db: AsyncDatabase[dict[str, Any]]) -> None:
+    async def move() -> int:
+        await Warn(guild=1, user=3).insert()
+        return await Warn.count()
+
+    assert await run_in_transaction(move) == 1
+
+
+async def test_watch_delivers_typed_changes(db: AsyncDatabase[dict[str, Any]]) -> None:
+    received: list[Change[Warn]] = []
+    started = asyncio.Event()
+
+    async def listen() -> None:
+        async with Warn.watch(Warn.guild == 1, operations=["insert", "update"]) as stream:
+            started.set()
+            async for change in stream:
+                received.append(change)
+                if len(received) == 2:
+                    return
+
+    task = asyncio.create_task(listen())
+    await started.wait()
+    await asyncio.sleep(0.5)  # the stream opens on the first iteration
+    w = await Warn(guild=1, user=1).insert()
+    await Warn(guild=2, user=1).insert()
+    await w.update(Warn.warns.inc(2))
+    await asyncio.wait_for(task, timeout=10)
+    assert [(c.operation, c.pk) for c in received] == [("insert", w.pk), ("update", w.pk)]
+    assert received[1].document is not None and received[1].document.warns == 2
+    assert dict(received[1].updated) == {"warns": 2}
+
+
+async def test_migrations_run_once_across_processes(db: AsyncDatabase[dict[str, Any]]) -> None:
+    runs: list[int] = []
+
+    def make() -> Migrations:
+        migrations = Migrations()
+
+        @migrations.step(1, "seed")
+        async def _(database: AsyncDatabase[dict[str, Any]]) -> None:
+            runs.append(1)
+            await asyncio.sleep(0.3)
+            await database.warns.insert_one({"guild": 1, "user": 1})
+
+        @migrations.step(2, "bump")
+        async def _(database: AsyncDatabase[dict[str, Any]]) -> None:
+            runs.append(2)
+            await database.warns.update_many({}, {"$set": {"warns": 5}})
+
+        return migrations
+
+    first, second = await asyncio.gather(make().apply(db), make().apply(db))
+    assert sorted(m.version for m in [*first, *second]) == [1, 2]
+    assert runs == [1, 2]
+    assert await make().pending(db) == []
+    assert (await Warn.find_one(Warn.user == 1)) is not None
+
+    blocked = Migrations()
+    await db.bsonix_migrations.insert_one(
+        {"_id": "lock", "owner": "other", "until": datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)}
+    )
+    with pytest.raises(MigrationLockedError):
+        await blocked.apply(db, wait=0.6)

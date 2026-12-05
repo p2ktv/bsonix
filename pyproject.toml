@@ -1,6 +1,6 @@
 [project]
 name = "bsonix"
-version = "0.2.0.dev0"
+version = "0.3.0.dev0"
 description = "A fully typed async ODM for MongoDB, built on PyMongo's native asyncio client"
 readme = "README.md"
 license = "MIT"

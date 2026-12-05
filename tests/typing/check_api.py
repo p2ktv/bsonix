@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import assert_type
 
-from bsonix import Expr, Filter, FindQuery, Sort, Update
+from bsonix import Change, ChangeStream, Expr, Filter, FindQuery, Sort, Update, run_in_transaction, transaction
 from tests.models import Config, Reason, Warn
 
 
@@ -29,6 +29,18 @@ async def check() -> None:
     assert_type(await Warn.find_one_and_update(Warn.guild == 1, Warn.last.max(None)), Warn | None)
     assert_type(await w.update(Warn.reasons.pull(Reason(mod=1, text="x"))), Warn)
 
+    assert_type(Warn.watch(Warn.guild == 1, operations=["insert"]), ChangeStream[Warn])
+    async for change in Warn.watch():
+        assert_type(change, Change[Warn])
+        assert_type(change.document, Warn | None)
+    async with transaction():
+        await w.save()
+
+    async def total() -> int:
+        return await Warn.count()
+
+    assert_type(await run_in_transaction(total), int)
+
     w.warns = 3
     w.warns = "3"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
     Warn(guild="1", user=2)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
@@ -41,3 +53,5 @@ async def check() -> None:
     Warn.reasons.push(1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.guild.push(1)  # type: ignore[misc, arg-type]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
     await Warn.update_many(Warn.guild == 1, Config.prefix.set("x"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.watch(operations=["drop"])  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
+    Warn.watch(Config.id == "g")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

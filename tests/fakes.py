@@ -103,14 +103,37 @@ class FakeCursor:
         return gen()
 
 
+class FakeStream:
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self._events = events
+        self.closed = False
+
+    def __aiter__(self) -> AsyncIterator[dict[str, Any]]:
+        async def gen() -> AsyncIterator[dict[str, Any]]:
+            for event in self._events:
+                yield event
+
+        return gen()
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 @dataclass
 class FakeCollection:
     name: str
     docs: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = field(default_factory=list)
     unique: list[str] = field(default_factory=list)
+    sessions: list[tuple[str, Any]] = field(default_factory=list)
+    events: list[dict[str, Any]] = field(default_factory=list)
+    watched: list[tuple[list[dict[str, Any]], dict[str, Any]]] = field(default_factory=list)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
+        # The session is checked by its own tests; leaving it out keeps the other call assertions short.
+        session = kwargs.pop("session", None)
+        if session is not None:
+            self.sessions.append((method, session))
         self.calls.append((method, args, kwargs))
 
     def _check_unique(self, doc: dict[str, Any]) -> None:
@@ -118,39 +141,43 @@ class FakeCollection:
             if any(other.get(key) == doc.get(key) and other is not doc for other in self.docs):
                 raise DuplicateKeyError(f"E11000 duplicate key {key}")
 
-    def find(self, query: dict[str, Any], *, sort: list[tuple[str, int]] | None, skip: int, limit: int) -> FakeCursor:
-        self._record("find", query, sort=sort, skip=skip, limit=limit)
+    def find(
+        self, query: dict[str, Any], *, sort: list[tuple[str, int]] | None, skip: int, limit: int, session: Any = None
+    ) -> FakeCursor:
+        self._record("find", query, sort=sort, skip=skip, limit=limit, session=session)
         found = [doc for doc in self.docs if matches(doc, query)]
         for key, direction in reversed(sort or []):
             found.sort(key=lambda doc: cast("Any", doc.get(key)), reverse=direction == -1)
         found = found[skip:]
         return FakeCursor(found[:limit] if limit else found)
 
-    async def find_one(self, query: dict[str, Any]) -> dict[str, Any] | None:
-        self._record("find_one", query)
+    async def find_one(self, query: dict[str, Any], *, session: Any = None) -> dict[str, Any] | None:
+        self._record("find_one", query, session=session)
         return next((doc for doc in self.docs if matches(doc, query)), None)
 
-    async def count_documents(self, query: dict[str, Any], **options: int) -> int:
-        self._record("count_documents", query, **options)
+    async def count_documents(self, query: dict[str, Any], session: Any = None, **options: int) -> int:
+        self._record("count_documents", query, **options, session=session)
         return sum(1 for doc in self.docs if matches(doc, query))
 
-    async def insert_one(self, doc: dict[str, Any]) -> Result:
-        self._record("insert_one", doc)
+    async def insert_one(self, doc: dict[str, Any], *, session: Any = None) -> Result:
+        self._record("insert_one", doc, session=session)
         self._check_unique(doc)
         doc.setdefault("_id", ObjectId())
         self.docs.append(doc)
         return Result(inserted_id=doc["_id"])
 
-    async def insert_many(self, docs: list[dict[str, Any]], *, ordered: bool) -> Result:
-        self._record("insert_many", docs, ordered=ordered)
+    async def insert_many(self, docs: list[dict[str, Any]], *, ordered: bool, session: Any = None) -> Result:
+        self._record("insert_many", docs, ordered=ordered, session=session)
         for doc in docs:
             self._check_unique(doc)
             doc.setdefault("_id", ObjectId())
             self.docs.append(doc)
         return Result()
 
-    async def replace_one(self, query: dict[str, Any], doc: dict[str, Any], *, upsert: bool) -> Result:
-        self._record("replace_one", query, doc, upsert=upsert)
+    async def replace_one(
+        self, query: dict[str, Any], doc: dict[str, Any], *, upsert: bool, session: Any = None
+    ) -> Result:
+        self._record("replace_one", query, doc, upsert=upsert, session=session)
         self.docs = [d for d in self.docs if not matches(d, query)]
         self.docs.append(doc)
         return Result()
@@ -165,8 +192,10 @@ class FakeCollection:
         self.docs.append(doc)
         return doc
 
-    async def update_one(self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool = False) -> Result:
-        self._record("update_one", query, update, upsert=upsert)
+    async def update_one(
+        self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool = False, session: Any = None
+    ) -> Result:
+        self._record("update_one", query, update, upsert=upsert, session=session)
         for doc in self.docs:
             if matches(doc, query):
                 return Result(matched_count=1, modified_count=int(apply_update(doc, update, inserted=False)))
@@ -174,36 +203,40 @@ class FakeCollection:
             return Result(upserted_id=self._upsert(query, update)["_id"])
         return Result()
 
-    async def update_many(self, query: dict[str, Any], update: dict[str, Any]) -> Result:
-        self._record("update_many", query, update)
+    async def update_many(self, query: dict[str, Any], update: dict[str, Any], *, session: Any = None) -> Result:
+        self._record("update_many", query, update, session=session)
         found = [doc for doc in self.docs if matches(doc, query)]
         modified = sum(apply_update(doc, update, inserted=False) for doc in found)
         return Result(matched_count=len(found), modified_count=modified)
 
     async def find_one_and_update(
-        self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool, return_document: Any
+        self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool, return_document: Any, session: Any = None
     ) -> dict[str, Any] | None:
-        self._record("find_one_and_update", query, update, upsert=upsert)
+        self._record("find_one_and_update", query, update, upsert=upsert, session=session)
         for doc in self.docs:
             if matches(doc, query):
                 apply_update(doc, update, inserted=False)
                 return copy.deepcopy(doc)
         return copy.deepcopy(self._upsert(query, update)) if upsert else None
 
-    async def delete_one(self, query: dict[str, Any]) -> Result:
-        self._record("delete_one", query)
+    async def delete_one(self, query: dict[str, Any], *, session: Any = None) -> Result:
+        self._record("delete_one", query, session=session)
         for index, doc in enumerate(self.docs):
             if matches(doc, query):
                 del self.docs[index]
                 return Result(deleted_count=1)
         return Result()
 
-    async def delete_many(self, query: dict[str, Any]) -> Result:
-        self._record("delete_many", query)
+    async def delete_many(self, query: dict[str, Any], *, session: Any = None) -> Result:
+        self._record("delete_many", query, session=session)
         kept = [doc for doc in self.docs if not matches(doc, query)]
         deleted = len(self.docs) - len(kept)
         self.docs = kept
         return Result(deleted_count=deleted)
+
+    async def watch(self, pipeline: list[dict[str, Any]], *, session: Any = None, **options: Any) -> FakeStream:
+        self.watched.append((pipeline, options))
+        return FakeStream(self.events)
 
     async def create_indexes(self, indexes: list[Any]) -> list[str]:
         self._record("create_indexes", indexes)
