@@ -1,6 +1,7 @@
 # BSONIX_TEST_URI="mongodb://127.0.0.1:27027/?replicaSet=rs0" uv run pytest tests/integration
 from __future__ import annotations
 
+import datetime
 import os
 from collections.abc import AsyncIterator
 from typing import Any
@@ -19,6 +20,7 @@ from bsonix import (
     Max,
     Push,
     Sum,
+    bind,
     connect,
     disconnect,
     field,
@@ -118,3 +120,16 @@ async def test_raw_reads(db: AsyncDatabase[dict[str, Any]]) -> None:
     docs = await Warn.find(Warn.guild == 1).sort(Warn.user).raw(WarnRaw)
     assert [doc["user"] for doc in docs] == [1, 2]
     assert docs[1].get("reasons", [])[1]["mod"] == 8
+
+
+async def test_omit_none_against_mongodb(db: AsyncDatabase[dict[str, Any]]) -> None:
+    from tests.unit.test_omit_none import Entry
+
+    bind(db, [Entry])
+    e = await Entry(id="a", last=datetime.datetime(2026, 1, 1)).insert()
+    e.last = None
+    await e.save()
+    assert await Entry.count(Entry.last.exists(False)) == 1
+    await Entry.update_one(Entry.id == "b", Entry.last.set(None), upsert=True)
+    assert await db.entries.count_documents({"last": {"$exists": False}}) == 2
+    assert await db.entries.count_documents({"last": None, "id": "a"}) == 1

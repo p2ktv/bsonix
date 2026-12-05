@@ -221,8 +221,13 @@ class Document(Model):
                 await collection.replace_one({"_id": self.pk}, self._data, upsert=True, session=current_session())
             elif changed:
                 data = self._data
-                fields = {key: data[key] for key in changed if key in data}
-                result = await collection.update_one({"_id": self.pk}, {"$set": fields}, session=current_session())
+                # A changed key that is gone was set to None on an `omit_none` field: remove it.
+                update: Query = {}
+                if fields := {key: data[key] for key in changed if key in data}:
+                    update["$set"] = fields
+                if gone := [key for key in changed if key not in data]:
+                    update["$unset"] = dict.fromkeys(gone, "")
+                result = await collection.update_one({"_id": self.pk}, update, session=current_session())
                 if result.matched_count == 0:
                     raise DocumentNotFound(f"{type(self).__name__} {self.pk!r} was deleted before save()")
         except PyMongoDuplicateKeyError as exc:
@@ -275,7 +280,7 @@ def _insert_defaults(model: type[Document], query: Query, update: Query) -> dict
     return {
         f.key: encode(f.info.make_default())
         for f in model.__bsonix_fields__.values()
-        if f.info.has_default and f.key not in taken
+        if f.info.has_default and not f.info.omit_none and f.key not in taken
     }
 
 

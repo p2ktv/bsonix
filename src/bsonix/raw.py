@@ -42,10 +42,20 @@ def raw_fields(model: type[Model]) -> list[tuple[str, object, bool]]:
     out: list[tuple[str, object, bool]] = []
     for attr, f in model.__bsonix_fields__.items():
         value_type: object = get_args(hints[attr])[0]
+        if f.info.omit_none:
+            value_type = _without_none(value_type)
         out.append((f.key, value_type, total and not f.info.has_default))
     if model.__bsonix_version__:
         out.append((VERSION_KEY, int, False))
     return out
+
+
+def _without_none(tp: object) -> object:
+    # `X | None` with `omit_none`: stored as X or not at all.
+    if get_origin(tp) in (typing.Union, types.UnionType):
+        rest = [arg for arg in get_args(tp) if arg is not type(None)]
+        return rest[0] if len(rest) == 1 else typing.Union[tuple(rest)]  # noqa: UP007
+    return tp
 
 
 _cache: dict[type[Model], type] = {}

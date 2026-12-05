@@ -46,7 +46,11 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
         if any(_overlaps(update.key, key) for fields in out.values() for key in fields):
             raise ValueError(f"{model.__name__}.{update.key} is changed twice in one update")
         owner.__bsonix_resolve__()
-        out.setdefault(update.op, {})[update.key] = _value(owner, attr, update, update.key, errors)
+        value = _value(owner, attr, update, update.key, errors)
+        op: str = update.op
+        if op == "$set" and value is None and owner.__bsonix_fields__[attr].info.omit_none:
+            op, value = "$unset", ""
+        out.setdefault(op, {})[update.key] = value
     if errors:
         raise ValidationError(model.__name__, errors)
     if not out:

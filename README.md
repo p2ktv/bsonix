@@ -49,6 +49,7 @@ await warn.save()
       guild: Field[int]
       total: Field[int]
 
+
   rows = await (
       Warn.aggregate()
       .match(Warn.warns > 0)
@@ -63,6 +64,8 @@ await warn.save()
 - The stored shape as TypedDicts: `bsonix raw app.models -o app/models_raw.py` writes `WarnRaw` and friends
   (`--check` fails on stale files, for CI), and `Warn.find(...).raw(WarnRaw)` reads `list[WarnRaw]` without
   building models. `Meta.raw_name` and `Meta.raw_total = False` match existing TypedDicts.
+- `field(default=None, omit_none=True)`: None means "no key". Assigning None removes it (`save()` and `.set(None)`
+  send `$unset`), so `exists(False)` queries keep working, and the stored shape is `NotRequired[X]`.
   `bsonix schema app.models` writes JSON Schema (Draft 2020-12, constraints included).
 - `select()` loads only some fields; reading another raises instead of showing a default, and `save()` never
   overwrites what wasn't loaded. `bulk()` sends many writes in one round trip.

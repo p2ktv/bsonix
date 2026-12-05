@@ -68,6 +68,10 @@ def compile_init(cls: type[Model], name_types: dict[str, object]) -> InitFn:
             lines.append(f"        v = default_{index}")
         else:
             lines.append(f"        raise TypeError({f'{cls.__name__}() missing field {attr!r}'!r})")
+        if f.info.omit_none:
+            lines.append("    if v is not None:")
+            lines.append(f"        data[{key}] = v if v.__class__ in PLAIN else encode(v)")
+            continue
         if _plain_item(name_types[attr]) is not None:
             # A copy, as `encode` would make; the check that follows looks at the items.
             lines.append(

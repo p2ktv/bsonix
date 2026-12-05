@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import itertools
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -14,7 +14,7 @@ from pymongo.errors import DuplicateKeyError
 def _compare(op: str, a: Any, b: Any) -> bool:
     if op in ("$gt", "$gte", "$lt", "$lte") and a is None:
         return False
-    return {
+    checks: dict[str, Callable[[], bool]] = {
         "$gt": lambda: a > b,
         "$gte": lambda: a >= b,
         "$lt": lambda: a < b,
@@ -23,7 +23,8 @@ def _compare(op: str, a: Any, b: Any) -> bool:
         "$eq": lambda: a == b,
         "$in": lambda: a in b,
         "$nin": lambda: a not in b,
-    }[op]()
+    }
+    return checks[op]()
 
 
 def matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:

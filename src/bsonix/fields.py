@@ -32,6 +32,8 @@ class FieldInfo:
     key: str | None = None
     index: bool = False
     unique: bool = False
+    # None means "no key": assigning None removes it, and None is never stored.
+    omit_none: bool = False
 
     @property
     def has_default(self) -> bool:
@@ -48,6 +50,7 @@ def field(
     key: str | None = None,
     index: bool = False,
     unique: bool = False,
+    omit_none: bool = False,
     init: bool = True,
 ) -> Any:  # noqa: ANN401
     """Declare a field's default, its key in MongoDB (`key`, e.g. `"_id"`) and a single-field index.
@@ -58,7 +61,9 @@ def field(
         raise TypeError("Pass default or default_factory, not both")
     if not init:
         raise TypeError("init=False is reserved for bsonix internals")
-    return FieldInfo(default, default_factory, key, index, unique)
+    if omit_none and (default is not None or default_factory is not None):
+        raise TypeError("omit_none=True needs default=None: a missing key reads as None")
+    return FieldInfo(default, default_factory, key, index, unique, omit_none)
 
 
 class Field[T]:
@@ -108,6 +113,8 @@ class Field[T]:
             raise MissingFieldError(f"{type(obj).__name__}.{self.name} wasn't loaded: add it to select()")
         if not self.info.has_default:
             raise MissingFieldError(f"{type(obj).__name__} has no value for {self.name!r}")
+        if self.info.omit_none:
+            return None
         raw = obj._data[self.key] = encode(self.info.make_default())
         mark(obj, self.key, self.single)
         return raw
@@ -115,6 +122,11 @@ class Field[T]:
     def __set__(self, obj: Model, value: T) -> None:
         encoded = encode(value)
         data = obj._data
+        if encoded is None and self.info.omit_none:
+            if self.key in data:
+                del data[self.key]
+                mark(obj, self.key, self.single)
+            return
         # Assigning the stored value again (hooks that normalize, say) is no change for `save()`.
         if self.key in data and data[self.key] == encoded:
             return
