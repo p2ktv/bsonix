@@ -1,3 +1,14 @@
+from .aggregate import Accumulator as Accumulator
+from .aggregate import AddToSet as AddToSet
+from .aggregate import Aggregation as Aggregation
+from .aggregate import Avg as Avg
+from .aggregate import Count as Count
+from .aggregate import First as First
+from .aggregate import Last as Last
+from .aggregate import Max as Max
+from .aggregate import Min as Min
+from .aggregate import Push as Push
+from .aggregate import Sum as Sum
 from .bulk import Bulk as Bulk
 from .bulk import BulkResult as BulkResult
 from .changes import Change as Change
@@ -58,10 +69,14 @@ from .model import (
     validator as validator,
 )
 from .query import FindQuery as FindQuery
+from .raw import raw_name as raw_name
+from .raw import raw_type as raw_type
+from .raw import render_raw_module as render_raw_module
+from .schema import json_schema as json_schema
 from .session import current_session as current_session
 from .session import run_in_transaction as run_in_transaction
 from .session import transaction as transaction
 from .update import Update as Update
 from .versioning import migrate as migrate
 
-__version__ = "0.4.0.dev0"
+__version__ = "0.5.0.dev0"

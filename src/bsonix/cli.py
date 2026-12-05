@@ -3,15 +3,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import json
 import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from types import ModuleType
 
 from .client import connect, disconnect
 from .document import Document
 from .maintenance import sync_indexes, upgrade_stored
 from .migrations import Migrations
+from .raw import raw_name, render_raw_module
+from .schema import json_schema
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -35,7 +39,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     upgrade.add_argument("target", help="module with the models or one model")
     upgrade.add_argument("--dry-run", action="store_true", help="count outdated documents only")
 
+    raw = commands.add_parser("raw", help="write the models' stored shapes as TypedDicts (Python source)")
+    raw.add_argument("target", help="module with the models or one model")
+    raw.add_argument("-o", "--output", help="file to write (default: stdout)")
+    raw.add_argument("--check", action="store_true", help="fail if --output differs instead of writing it")
+
+    schema = commands.add_parser("schema", help="write the models' JSON Schemas (one document, keyed by name)")
+    schema.add_argument("target", help="module with the models or one model")
+    schema.add_argument("-o", "--output", help="file to write (default: stdout)")
+    schema.add_argument("--check", action="store_true", help="fail if --output differs instead of writing it")
+
     args = parser.parse_args(argv)
+    if args.command in ("raw", "schema"):
+        try:
+            return _generate(args)
+        except _TargetError as exc:
+            print(f"bsonix: {exc}", file=sys.stderr)
+            return 2
     if not args.uri or not args.database:
         parser.error("--uri and --database are required (or set BSONIX_URI and BSONIX_DATABASE)")
     try:
@@ -91,6 +111,31 @@ async def _indexes(models: list[type[Document]], *, apply: bool, drop_extra: boo
             print(f"  {line}")
     # Report-only runs fail on drift, so CI can check that deployed indexes match the code.
     return 1 if drift and not apply else 0
+
+
+def _generate(args: argparse.Namespace) -> int:
+    """`raw` and `schema`: generated files, written or (with --check) compared, so CI catches stale ones."""
+    models = _load_models(args.target)
+    if args.command == "raw":
+        text = render_raw_module(models)
+    else:
+        schemas = {raw_name(model): json_schema(model) for model in models}
+        text = json.dumps(schemas, indent=2, sort_keys=False) + "\n"
+    output: str | None = args.output
+    if output is None:
+        sys.stdout.write(text)
+        return 0
+    path = Path(output)
+    if args.check:
+        if not path.exists() or path.read_text() != text:
+            print(
+                f"bsonix: {output} is out of date; run `bsonix {args.command} {args.target} -o {output}`",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
+    path.write_text(text)
+    return 0
 
 
 def _import(target: str) -> tuple[ModuleType, str | None]:

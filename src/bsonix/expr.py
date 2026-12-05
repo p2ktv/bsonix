@@ -163,6 +163,11 @@ class Expr[T, M: "Model"]:
         """A field of the embedded document: `Warn.top.at(Reason.text) == "spam"` queries `top.text`."""
         return Expr(f"{self.key}.{field.key}", field.target)
 
+    def each[U, E: Model](self: Expr[list[E], M], field: Expr[U, E]) -> Expr[U, M]:
+        """A field of the list's items: in filters it matches when any item matches
+        (`Warn.reasons.each(Reason.mod) == 1`), after `unwind()` it is the field of the one item."""
+        return Expr(f"{self.key}.{field.key}", field.target)
+
     def any[E: Model](self: Expr[list[E], M], *filters: Filter[E]) -> Filter[M]:
         """Match when one item of the list matches every filter: `Warn.reasons.any(Reason.mod == 1)`."""
         return Filter({self.key: {"$elemMatch": compile_filters(filters)}})

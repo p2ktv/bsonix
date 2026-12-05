@@ -1,0 +1,120 @@
+# BSONIX_TEST_URI="mongodb://127.0.0.1:27027/?replicaSet=rs0" uv run pytest tests/integration
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from pymongo import AsyncMongoClient
+from pymongo.asynchronous.database import AsyncDatabase
+
+from bsonix import (
+    AddToSet,
+    Avg,
+    Count,
+    EmbeddedDocument,
+    Field,
+    Max,
+    Push,
+    Sum,
+    connect,
+    disconnect,
+    field,
+)
+from tests.models import Reason, Warn
+from tests.models_raw import WarnRaw
+
+URI = os.environ.get("BSONIX_TEST_URI")
+pytestmark = pytest.mark.skipif(URI is None, reason="BSONIX_TEST_URI is not set")
+
+
+class PerGuild(EmbeddedDocument):
+    guild: Field[int]
+    total: Field[int]
+    users: Field[int] = field(default=0)
+    states: Field[list[str]] = field(default_factory=list)
+
+
+class PerMod(EmbeddedDocument):
+    mod: Field[int]
+    texts: Field[list[str]]
+
+
+class Summary(EmbeddedDocument):
+    average: Field[float]
+    most: Field[int]
+
+
+class Pair(EmbeddedDocument):
+    guild: Field[int]
+    user: Field[int]
+    count: Field[int] = field(key="n")
+
+
+@pytest.fixture
+async def db() -> AsyncIterator[AsyncDatabase[dict[str, Any]]]:
+    assert URI is not None
+    name = f"bsonix_test_{uuid4().hex[:8]}"
+    database = await connect(URI, database=name, models=[Warn])
+    for guild, user, warns, mods in [(1, 1, 3, [7]), (1, 2, 5, [7, 8]), (2, 3, 1, []), (2, 4, 0, [8])]:
+        reasons = [Reason(mod=mod, text=f"by {mod}") for mod in mods]
+        await Warn(
+            guild=guild, user=user, warns=warns, reasons=reasons, state="closed" if user == 4 else "open"
+        ).insert()
+    yield database
+    client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(URI)
+    await client.drop_database(name)
+    await client.close()
+    await disconnect()
+
+
+async def test_group_into_a_declared_model(db: AsyncDatabase[dict[str, Any]]) -> None:
+    rows = await (
+        Warn.aggregate()
+        .match(Warn.warns >= 0)
+        .group(PerGuild, by=Warn.guild, total=Sum(Warn.warns), users=Count(), states=AddToSet(Warn.state))
+        .sort(PerGuild.guild)
+        .to_list()
+    )
+    assert [(r.guild, r.total, r.users) for r in rows] == [(1, 8, 2), (2, 1, 2)]
+    assert sorted(rows[1].states) == ["closed", "open"]
+    # Filters after the group are on the output model.
+    big = (
+        await Warn.aggregate().group(PerGuild, by=Warn.guild, total=Sum(Warn.warns)).match(PerGuild.total > 5).to_list()
+    )
+    assert [r.guild for r in big] == [1]
+
+
+async def test_unwind_then_group(db: AsyncDatabase[dict[str, Any]]) -> None:
+    rows = await (
+        Warn.aggregate()
+        .unwind(Warn.reasons)
+        .group(PerMod, by={"mod": Warn.reasons.each(Reason.mod)}, texts=Push(Warn.reasons.each(Reason.text)))
+        .sort(PerMod.mod)
+        .to_list()
+    )
+    assert [(r.mod, r.texts) for r in rows] == [(7, ["by 7", "by 7"]), (8, ["by 8", "by 8"])]
+    assert await Warn.count(Warn.reasons.each(Reason.mod) == 8) == 2
+
+
+async def test_group_everything_and_several_keys(db: AsyncDatabase[dict[str, Any]]) -> None:
+    summary = await Warn.aggregate().group(Summary, by=None, average=Avg(Warn.warns), most=Max(Warn.warns)).first()
+    assert summary is not None and (summary.average, summary.most) == (2.25, 5)
+    pairs = await Warn.aggregate().group(Pair, by={"guild": Warn.guild, "user": Warn.user}, count=Count()).to_list()
+    assert sorted((p.guild, p.user, p.count) for p in pairs) == [(1, 1, 1), (1, 2, 1), (2, 3, 1), (2, 4, 1)]
+
+
+async def test_count_raw_and_reshaped_reads(db: AsyncDatabase[dict[str, Any]]) -> None:
+    assert await Warn.aggregate().match(Warn.guild == 1).count() == 2
+    unwound = Warn.aggregate().unwind(Warn.reasons)
+    assert len(await unwound.raw()) == 4
+    with pytest.raises(TypeError, match="shape"):
+        await unwound.to_list()
+
+
+async def test_raw_reads(db: AsyncDatabase[dict[str, Any]]) -> None:
+    docs = await Warn.find(Warn.guild == 1).sort(Warn.user).raw(WarnRaw)
+    assert [doc["user"] for doc in docs] == [1, 2]
+    assert docs[1].get("reasons", [])[1]["mod"] == 8

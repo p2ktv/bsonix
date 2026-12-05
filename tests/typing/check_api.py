@@ -2,9 +2,11 @@
 # must stay an error, and `reportUnnecessaryTypeIgnoreComment` / `warn_unused_ignores` fail if it stops being one.
 from __future__ import annotations
 
-from typing import assert_type
+from typing import Any, assert_type
 
 from bsonix import (
+    Aggregation,
+    Avg,
     Bulk,
     BulkResult,
     Change,
@@ -12,12 +14,16 @@ from bsonix import (
     Expr,
     Filter,
     FindQuery,
+    Push,
     Sort,
+    Sum,
     Update,
     run_in_transaction,
     transaction,
 )
+from tests.integration.test_mongo_05 import PerGuild
 from tests.models import Config, Reason, Warn
+from tests.models_raw import ReasonRaw, WarnRaw
 
 
 async def check() -> None:
@@ -84,3 +90,27 @@ async def check() -> None:
     Warn.find(Warn.top.at(Reason.text) == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.bulk().insert(Config(id="g"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.find().select(Config.prefix)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+
+async def check_05() -> None:
+    stats = Warn.aggregate().match(Warn.guild == 1).group(PerGuild, by=Warn.guild, total=Sum(Warn.warns))
+    assert_type(stats, Aggregation[PerGuild])
+    assert_type(await stats.match(PerGuild.total > 3).sort(-PerGuild.total).to_list(), list[PerGuild])
+    assert_type(await stats.first(), PerGuild | None)
+    assert_type(Sum(Warn.warns), Sum[int])
+    assert_type(Avg(Warn.warns), Avg)
+    assert_type(Push(Warn.reasons.each(Reason.text)), Push[str])
+    assert_type(Warn.reasons.each(Reason.mod), Expr[int, Warn])
+    assert_type(await Warn.find().raw(), list[dict[str, Any]])
+    assert_type(await Warn.find().raw(WarnRaw), list[WarnRaw])
+    raw = (await Warn.find().raw(WarnRaw))[0]
+    assert_type(raw["guild"], int)
+    assert_type(raw.get("reasons"), list[ReasonRaw] | None)
+
+    stats.match(Warn.guild == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.aggregate().match(PerGuild.total > 3)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Sum(Warn.state)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.guild.each(Reason.mod)  # type: ignore[misc, arg-type]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    Warn.aggregate().unwind(Warn.guild)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    raw["nope"]  # type: ignore[typeddict-item]  # pyright: ignore[reportGeneralTypeIssues]
+    raw["warns"]  # pyright: ignore[reportTypedDictNotRequiredAccess]

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from typing import TYPE_CHECKING, Any, Self
+from collections.abc import AsyncIterator, Mapping
+from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 from .expr import Expr, Query, Sort
 from .session import current_session
@@ -55,6 +55,15 @@ class FindQuery[D: "Document"]:
     async def to_list(self) -> list[D]:
         build = self._model.__bsonix_builder__(self._selected)
         return [build(raw) for raw in await self._cursor().to_list()]
+
+    @overload
+    async def raw(self) -> list[dict[str, Any]]: ...
+    @overload
+    async def raw[R: Mapping[str, Any]](self, shape: type[R]) -> list[R]: ...
+    async def raw(self, shape: object = None) -> list[Any]:
+        """The documents as stored, without building models: the fastest read. `shape` only types the result,
+        typically the TypedDict that `bsonix raw` generated (`WarnRaw`); nothing is checked."""
+        return cast("list[Any]", await self._cursor().to_list())
 
     async def first(self) -> D | None:
         self._limit = 1

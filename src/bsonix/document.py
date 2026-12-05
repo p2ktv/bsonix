@@ -8,6 +8,7 @@ from pymongo import ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.errors import DuplicateKeyError as PyMongoDuplicateKeyError
 
+from .aggregate import Aggregation
 from .bulk import Bulk
 from .changes import ChangeStream, Operation, change_pipeline
 from .client import collection_of
@@ -72,6 +73,11 @@ class Document(Model):
         if raw is None:
             raise DocumentNotFound(f"No {cls.__name__} with _id {pk!r}")
         return cls.from_raw(raw)
+
+    @classmethod
+    def aggregate(cls) -> Aggregation[Self]:
+        """Start a pipeline: `Warn.aggregate().match(...).group(Stats, by=Warn.user, total=Sum(Warn.warns))`."""
+        return Aggregation(cls, cls, [])
 
     @classmethod
     async def count(cls, *filters: Filter[Self]) -> int:

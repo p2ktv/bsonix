@@ -41,7 +41,29 @@ await warn.save()
 - `save()` tracks changes: a loaded document writes only the fields that were assigned, or read as lists or
   embedded documents (which can change in place), so concurrent updates to other fields survive.
 - Embedded fields and arrays in queries and updates: `Warn.top.at(Reason.text) == "spam"`,
-  `Warn.reasons.any(Reason.mod == 1)`, `Warn.top.at(Reason.text).set("x")`.
+  `Warn.reasons.any(Reason.mod == 1)`, `Warn.reasons.each(Reason.mod) == 1`, `Warn.top.at(Reason.text).set("x")`.
+- Typed aggregation: the output shape is a declared model, and filters after `group()` are on it.
+
+  ```python
+  class PerGuild(EmbeddedDocument):
+      guild: Field[int]
+      total: Field[int]
+
+  rows = await (
+      Warn.aggregate()
+      .match(Warn.warns > 0)
+      .group(PerGuild, by=Warn.guild, total=Sum(Warn.warns))
+      .match(PerGuild.total >= 10)
+      .to_list()
+  )  # list[PerGuild]
+  ```
+
+  Accumulators: `Sum`, `Count`, `Avg`, `Min`, `Max`, `First`, `Last`, `Push`, `AddToSet`; stages `match`, `sort`,
+  `skip`, `limit`, `sample`, `unwind`, `group`, `project`, and `stage({...})` for anything else.
+- The stored shape as TypedDicts: `bsonix raw app.models -o app/models_raw.py` writes `WarnRaw` and friends
+  (`--check` fails on stale files, for CI), and `Warn.find(...).raw(WarnRaw)` reads `list[WarnRaw]` without
+  building models. `Meta.raw_name` and `Meta.raw_total = False` match existing TypedDicts.
+  `bsonix schema app.models` writes JSON Schema (Draft 2020-12, constraints included).
 - `select()` loads only some fields; reading another raises instead of showing a default, and `save()` never
   overwrites what wasn't loaded. `bulk()` sends many writes in one round trip.
 - Transactions without passing sessions around: every call inside `async with transaction():` joins it.
@@ -60,7 +82,7 @@ await warn.save()
   instead of 121 ms. Numbers from `benchmarks/` on a local MongoDB 8.0; CI runs them on every change.
 - Python 3.12+, PyMongo 4.13+.
 
-Status: pre-alpha (0.3). The roadmap: compiled codecs and request coalescing (0.4), JSON Schema export (0.5), stable API (1.0).
+Status: pre-alpha (0.5). Next: a real application on it, then a stable API (1.0).
 
 ## Development
 
