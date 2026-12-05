@@ -64,15 +64,22 @@ async def index_diff(model: type[Document]) -> IndexDiff:
     )
 
 
-async def sync_indexes(model: type[Document], *, drop_extra: bool = False, dry_run: bool = False) -> IndexDiff:
-    """Make the indexes match the declared ones and return what differed. `dry_run` only reports."""
+async def sync_indexes(
+    model: type[Document], *, drop_extra: bool = False, recreate: bool = True, dry_run: bool = False
+) -> IndexDiff:
+    """Make the indexes match the declared ones and return what differed. `dry_run` only reports.
+
+    `recreate=False` only creates missing indexes and leaves changed ones alone: for application startup, where
+    rebuilding a large index unannounced would hurt.
+    """
     diff = await index_diff(model)
     if dry_run:
         return diff
     collection = model.__bsonix_collection__()
-    for index in diff.changed:
+    rebuild = diff.changed if recreate else ()
+    for index in rebuild:
         await collection.drop_index(index_name(index))
-    create = [index.to_model() for index in (*diff.missing, *diff.changed)]
+    create = [index.to_model() for index in (*diff.missing, *rebuild)]
     if create:
         await collection.create_indexes(create)
     if drop_extra:

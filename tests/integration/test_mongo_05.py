@@ -133,3 +133,13 @@ async def test_omit_none_against_mongodb(db: AsyncDatabase[dict[str, Any]]) -> N
     await Entry.update_one(Entry.id == "b", Entry.last.set(None), upsert=True)
     assert await db.entries.count_documents({"last": {"$exists": False}}) == 2
     assert await db.entries.count_documents({"last": None, "id": "a"}) == 1
+
+
+async def test_sync_indexes_without_recreating(db: AsyncDatabase[dict[str, Any]]) -> None:
+    await db.warns.drop_indexes()
+    await db.warns.create_index("last", name="last_1")
+    diff = await Warn.sync_indexes(recreate=False)
+    assert len(diff.changed) == 1 and len(diff.missing) == 1
+    info = await db.warns.index_information()
+    assert "expireAfterSeconds" not in info["last_1"]
+    assert "guild_1_user_1" in info

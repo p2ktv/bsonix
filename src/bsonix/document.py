@@ -180,9 +180,10 @@ class Document(Model):
         return ChangeStream(cls, change_pipeline(compile_filters(filters), operations), options)
 
     @classmethod
-    async def sync_indexes(cls, *, drop_extra: bool = False, dry_run: bool = False) -> IndexDiff:
-        """Create missing indexes, recreate changed ones (and drop undeclared ones with `drop_extra`)."""
-        return await sync_indexes(cls, drop_extra=drop_extra, dry_run=dry_run)
+    async def sync_indexes(cls, *, drop_extra: bool = False, recreate: bool = True, dry_run: bool = False) -> IndexDiff:
+        """Create missing indexes, recreate changed ones unless `recreate=False` (and drop undeclared ones with
+        `drop_extra`)."""
+        return await sync_indexes(cls, drop_extra=drop_extra, recreate=recreate, dry_run=dry_run)
 
     @classmethod
     def declared_indexes(cls) -> list[Index]:
