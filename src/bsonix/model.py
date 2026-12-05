@@ -84,9 +84,8 @@ class ModelMeta(type):
 class Model(metaclass=ModelMeta):
     """Base of documents and embedded documents: a typed view over the stored dict."""
 
-    __slots__ = ("_changed", "_data")
+    __slots__ = ("_changed", "_data", "_selected")
     __bsonix_fields__: ClassVar[dict[str, Field[Any]]]
-    __bsonix_by_key__: ClassVar[dict[str, str]]
     __bsonix_resolved__: ClassVar[bool]
     __bsonix_checkers__: ClassVar[dict[str, Checker]]
     __bsonix_validators__: ClassVar[dict[str, list[Callable[[Any], Any]]]]
@@ -97,6 +96,8 @@ class Model(metaclass=ModelMeta):
         _data: dict[str, Any] = field(init=False)
         # Keys `save()` writes: None writes the whole document (it was never stored), otherwise these with `$set`.
         _changed: set[str] | None = field(init=False)
+        # The keys a `select()` loaded; None for a whole document. Other fields raise instead of showing defaults.
+        _selected: frozenset[str] | None = field(init=False)
 
     def __init__(self, **values: Any) -> None:  # noqa: ANN401
         cls = type(self)
@@ -113,14 +114,19 @@ class Model(metaclass=ModelMeta):
             raise TypeError(f"{cls.__name__}() got unknown fields {sorted(values)}")
         object.__setattr__(self, "_data", data)
         object.__setattr__(self, "_changed", None)
+        object.__setattr__(self, "_selected", None)
         self.validate()
 
     @classmethod
-    def from_raw(cls, raw: dict[str, Any]) -> Self:
-        """Wrap a stored document without copying or validating it; this is how reads build models."""
+    def from_raw(cls, raw: dict[str, Any], *, selected: frozenset[str] | None = None) -> Self:
+        """Wrap a stored document without copying or validating it; this is how reads build models.
+
+        `selected` marks a partial document (from `select()`): only those keys may be read, saved or validated.
+        """
         obj = object.__new__(cls)
         object.__setattr__(obj, "_data", raw)
         object.__setattr__(obj, "_changed", set[str]())
+        object.__setattr__(obj, "_selected", selected)
         return obj
 
     def to_raw(self) -> dict[str, Any]:
@@ -130,7 +136,7 @@ class Model(metaclass=ModelMeta):
     def validate(self) -> Self:
         """Check every field against its type, constraints and validators; raise `ValidationError` with all problems."""
         errors: list[tuple[str, str]] = []
-        checked = type(self).__bsonix_check__(self._data, "", errors)
+        checked = type(self).__bsonix_check__(self._data, "", errors, only=self._selected)
         if errors:
             raise ValidationError(type(self).__name__, errors)
         self._data.update(checked)
@@ -146,10 +152,14 @@ class Model(metaclass=ModelMeta):
         return f"{type(self).__name__}({values})"
 
     @classmethod
-    def __bsonix_check__(cls, data: dict[str, Any], prefix: str, errors: list[tuple[str, str]]) -> dict[str, Any]:
+    def __bsonix_check__(
+        cls, data: dict[str, Any], prefix: str, errors: list[tuple[str, str]], *, only: frozenset[str] | None = None
+    ) -> dict[str, Any]:
         cls.__bsonix_resolve__()
         out: dict[str, Any] = {}
         for attr, f in cls.__bsonix_fields__.items():
+            if only is not None and f.key not in only:
+                continue
             path = f"{prefix}{attr}"
             if f.key not in data:
                 if not f.info.has_default:
@@ -184,7 +194,6 @@ class Model(metaclass=ModelMeta):
             checkers[attr] = compile_checker(value_type)
             f.wrap = _wrapper(value_type)
         cls.__bsonix_checkers__ = checkers
-        cls.__bsonix_by_key__ = {f.key: attr for attr, f in cls.__bsonix_fields__.items()}
         cls.__bsonix_validators__ = _collect(cls, _VALIDATOR_ATTR)
         cls.__bsonix_hooks__ = _collect(cls, _HOOK_ATTR)
         cls.__bsonix_resolved__ = True

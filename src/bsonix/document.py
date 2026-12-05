@@ -8,6 +8,7 @@ from pymongo import ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.errors import DuplicateKeyError as PyMongoDuplicateKeyError
 
+from .bulk import Bulk
 from .changes import ChangeStream, Operation, change_pipeline
 from .client import collection_of
 from .codec import encode
@@ -138,6 +139,11 @@ class Document(Model):
         return where.query, update
 
     @classmethod
+    def bulk(cls, *, ordered: bool = True) -> Bulk[Self]:
+        """Batch inserts, updates and deletes into one round trip; see `Bulk`."""
+        return Bulk(cls, ordered=ordered)
+
+    @classmethod
     def watch(
         cls,
         *filters: Filter[Self],
@@ -218,6 +224,7 @@ class Document(Model):
             raise DocumentNotFound(f"No {type(self).__name__} with _id {self.pk!r}")
         object.__setattr__(self, "_data", fresh._data)
         object.__setattr__(self, "_changed", set[str]())
+        object.__setattr__(self, "_selected", None)
         return self
 
     async def delete(self) -> bool:
@@ -232,6 +239,7 @@ class Document(Model):
         fresh = await type(self).get(self.pk)
         object.__setattr__(self, "_data", fresh._data)
         object.__setattr__(self, "_changed", set[str]())
+        object.__setattr__(self, "_selected", None)
         return self
 
     async def _before_save(self) -> None:

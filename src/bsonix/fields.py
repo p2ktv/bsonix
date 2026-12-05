@@ -82,11 +82,13 @@ class Field[T]:
     def __get__(self, obj: Model, owner: type[Model] | None = None) -> T: ...
     def __get__(self, obj: Model | None, owner: type[Model] | None = None) -> Any:
         if obj is None:
-            return Expr[T, Any](self.key)
+            return Expr[T, Any](self.key, (owner, self.name) if owner is not None else None)
         data = obj._data
         try:
             raw = data[self.key]
         except KeyError:
+            if obj._selected is not None and self.key not in obj._selected:
+                raise MissingFieldError(f"{type(obj).__name__}.{self.name} wasn't loaded: add it to select()") from None
             if not self.info.has_default:
                 raise MissingFieldError(f"{type(obj).__name__} has no value for {self.name!r}") from None
             raw = data[self.key] = encode(self.info.make_default())

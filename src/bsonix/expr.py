@@ -60,10 +60,12 @@ class Sort[M: "Model"]:
 class Expr[T, M: "Model"]:
     """A field of the model `M` holding `T`, as `Model.field` returns it. Operators build `Filter[M]`."""
 
-    __slots__ = ("key",)
+    __slots__ = ("key", "target")
 
-    def __init__(self, key: str) -> None:
+    def __init__(self, key: str, target: tuple[type[Model], str] | None = None) -> None:
         self.key = key
+        # The model and attribute the value belongs to, which updates check values against.
+        self.target = target
 
     # `==` builds a filter instead of comparing, like SQLAlchemy columns.
     def __eq__(self, other: T) -> Filter[M]:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
@@ -127,33 +129,47 @@ class Expr[T, M: "Model"]:
     # Updates. `inc` takes number fields only and `push` and friends list fields only, checked by the type checker.
 
     def set(self, value: T) -> Update[M]:
-        return Update("$set", self.key, value)
+        return Update("$set", self.key, value, self.target)
 
     def unset(self) -> Update[M]:
         """Remove the field; reads return its default afterwards. Fields without a default can't be unset."""
-        return Update("$unset", self.key, None)
+        return Update("$unset", self.key, None, self.target)
 
     def inc[N: (int, float)](self: Expr[N, M], amount: N) -> Update[M]:
-        return Update("$inc", self.key, amount)
+        return Update("$inc", self.key, amount, self.target)
 
     def min(self, value: T) -> Update[M]:
         """Set the field to `value` if that is smaller than the stored one."""
-        return Update("$min", self.key, value)
+        return Update("$min", self.key, value, self.target)
 
     def max(self, value: T) -> Update[M]:
         """Set the field to `value` if that is larger than the stored one."""
-        return Update("$max", self.key, value)
+        return Update("$max", self.key, value, self.target)
 
     def push[I](self: Expr[list[I], M], *items: I) -> Update[M]:
-        return Update("$push", self.key, items)
+        return Update("$push", self.key, items, self.target)
 
     def add_to_set[I](self: Expr[list[I], M], *items: I) -> Update[M]:
         """Append the items that the list doesn't hold yet."""
-        return Update("$addToSet", self.key, items)
+        return Update("$addToSet", self.key, items, self.target)
 
     def pull[I](self: Expr[list[I], M], *items: I) -> Update[M]:
         """Remove every occurrence of the items."""
-        return Update("$pull", self.key, items)
+        return Update("$pull", self.key, items, self.target)
+
+    # Embedded documents.
+
+    def at[U, E: Model](self: Expr[E | None, M], field: Expr[U, E]) -> Expr[U, M]:
+        """A field of the embedded document: `Warn.top.at(Reason.text) == "spam"` queries `top.text`."""
+        return Expr(f"{self.key}.{field.key}", field.target)
+
+    def any[E: Model](self: Expr[list[E], M], *filters: Filter[E]) -> Filter[M]:
+        """Match when one item of the list matches every filter: `Warn.reasons.any(Reason.mod == 1)`."""
+        return Filter({self.key: {"$elemMatch": compile_filters(filters)}})
+
+    def contains[I](self: Expr[list[I], M], item: I) -> Filter[M]:
+        """Match when the list holds `item`."""
+        return Filter({self.key: encode(item)})
 
     def _op(self, op: str, value: object) -> Filter[M]:
         encoded = encode(value)

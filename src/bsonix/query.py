@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 class FindQuery[D: "Document"]:
     """A pending `find`: chain `sort`, `skip` and `limit`, then await `to_list()`, `first()` or iterate it."""
 
-    __slots__ = ("_limit", "_model", "_query", "_skip", "_sort")
+    __slots__ = ("_limit", "_model", "_query", "_selected", "_skip", "_sort")
 
     def __init__(self, model: type[D], query: Query) -> None:
         self._model = model
@@ -21,6 +21,7 @@ class FindQuery[D: "Document"]:
         self._sort: list[tuple[str, int]] = []
         self._skip = 0
         self._limit = 0
+        self._selected: frozenset[str] | None = None
 
     @property
     def query(self) -> Query:
@@ -32,6 +33,15 @@ class FindQuery[D: "Document"]:
             self._sort.append((key.key, key.direction) if isinstance(key, Sort) else (key.key, 1))
         return self
 
+    def select(self, *fields: Expr[Any, D]) -> Self:
+        """Load only these fields (and `_id`). Reading another one raises `MissingFieldError`; `save()` writes only
+        what changed, so partial documents never overwrite the fields they lack."""
+        for f in fields:
+            if "." in f.key:
+                raise ValueError(f"select() takes top-level fields, not {f.key!r}")
+        self._selected = frozenset({"_id", *(f.key for f in fields)})
+        return self
+
     def skip(self, count: int) -> Self:
         self._skip = count
         return self
@@ -41,13 +51,13 @@ class FindQuery[D: "Document"]:
         return self
 
     async def to_list(self) -> list[D]:
-        build = self._model.from_raw
-        return [build(raw) for raw in await self._cursor().to_list()]
+        build, selected = self._model.from_raw, self._selected
+        return [build(raw, selected=selected) for raw in await self._cursor().to_list()]
 
     async def first(self) -> D | None:
         self._limit = 1
         found = await self._cursor().to_list()
-        return self._model.from_raw(found[0]) if found else None
+        return self._model.from_raw(found[0], selected=self._selected) if found else None
 
     async def count(self) -> int:
         """Count the matching documents, honouring `skip` and `limit`."""
@@ -61,11 +71,16 @@ class FindQuery[D: "Document"]:
         )
 
     async def __aiter__(self) -> AsyncIterator[D]:
-        build = self._model.from_raw
+        build, selected = self._model.from_raw, self._selected
         async for raw in self._cursor():
-            yield build(raw)
+            yield build(raw, selected=selected)
 
     def _cursor(self) -> Any:  # noqa: ANN401
         return self._model.__bsonix_collection__().find(
-            self._query, sort=self._sort or None, skip=self._skip, limit=self._limit, session=current_session()
+            self._query,
+            projection=dict.fromkeys(self._selected, 1) if self._selected is not None else None,
+            sort=self._sort or None,
+            skip=self._skip,
+            limit=self._limit,
+            session=current_session(),
         )

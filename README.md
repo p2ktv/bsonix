@@ -40,6 +40,10 @@ await warn.save()
   don't set.
 - `save()` tracks changes: a loaded document writes only the fields that were assigned, or read as lists or
   embedded documents (which can change in place), so concurrent updates to other fields survive.
+- Embedded fields and arrays in queries and updates: `Warn.top.at(Reason.text) == "spam"`,
+  `Warn.reasons.any(Reason.mod == 1)`, `Warn.top.at(Reason.text).set("x")`.
+- `select()` loads only some fields; reading another raises instead of showing a default, and `save()` never
+  overwrites what wasn't loaded. `bulk()` sends many writes in one round trip.
 - Transactions without passing sessions around: every call inside `async with transaction():` joins it.
   `run_in_transaction(fn)` retries on transient errors.
 - Change streams: `async for change in Warn.watch(Warn.guild == 1)` yields typed `Change[Warn]` objects,

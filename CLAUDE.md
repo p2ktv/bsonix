@@ -10,6 +10,8 @@ Typed async ODM on `pymongo.AsyncMongoClient`. Python 3.12+, MIT. The first user
 - `validation.py`: checkers compiled once per field. `codec.py`: `encode` for writes and query values.
 - `session.py`: `transaction()`, `run_in_transaction()`; the session lives in a ContextVar and every driver call passes `session=current_session()`. A new driver call must too.
 - `changes.py`: `Change`, `ChangeStream`, `Document.watch()`. `migrations.py`: `Migrations` with a lock document in `bsonix_migrations`.
+- `bulk.py`: `Bulk` (`Document.bulk()`). `Expr.target` names the model and attribute a path ends at; updates are checked against it, so nested paths (`at()`) validate like top-level ones.
+- `_selected` (from `select()`) marks a partial document: reading, validating and hooks only see the loaded keys.
 - `update.py`: `Update` and `compile_updates` (checks values against the fields). `containers.py`: `ModelList`, the write-through list a `list[EmbeddedDocument]` field returns.
 
 ## Rules

@@ -1,3 +1,5 @@
+from .bulk import Bulk as Bulk
+from .bulk import BulkResult as BulkResult
 from .changes import Change as Change
 from .changes import ChangeStream as ChangeStream
 from .client import bind as bind

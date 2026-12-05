@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from typing import assert_type
 
-from bsonix import Change, ChangeStream, Expr, Filter, FindQuery, Sort, Update, run_in_transaction, transaction
+from bsonix import (
+    Bulk,
+    BulkResult,
+    Change,
+    ChangeStream,
+    Expr,
+    Filter,
+    FindQuery,
+    Sort,
+    Update,
+    run_in_transaction,
+    transaction,
+)
 from tests.models import Config, Reason, Warn
 
 
@@ -41,6 +53,17 @@ async def check() -> None:
 
     assert_type(await run_in_transaction(total), int)
 
+    assert_type(Warn.top.at(Reason.text), Expr[str, Warn])
+    assert_type(Warn.top.at(Reason.text) == "x", Filter[Warn])
+    assert_type(Warn.top.at(Reason.text).set("x"), Update[Warn])
+    assert_type(Warn.reasons.any(Reason.mod == 1, Reason.text.startswith("a")), Filter[Warn])
+
+    assert_type(Warn.find().select(Warn.user), FindQuery[Warn])
+    async with Warn.bulk() as bulk:
+        assert_type(bulk, Bulk[Warn])
+        bulk.insert(w).update_many(Warn.guild == 1, Warn.warns.inc(1))
+    assert_type(await Warn.bulk().execute(), BulkResult)
+
     w.warns = 3
     w.warns = "3"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
     Warn(guild="1", user=2)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
@@ -55,3 +78,9 @@ async def check() -> None:
     await Warn.update_many(Warn.guild == 1, Config.prefix.set("x"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.watch(operations=["drop"])  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
     Warn.watch(Config.id == "g")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.top.at(Warn.guild)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.reasons.any(Warn.guild == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.guild.any(Reason.mod == 1)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    Warn.find(Warn.top.at(Reason.text) == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.bulk().insert(Config(id="g"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.find().select(Config.prefix)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

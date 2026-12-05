@@ -127,6 +127,7 @@ class FakeCollection:
     unique: list[str] = field(default_factory=list)
     sessions: list[tuple[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
+    projections: list[dict[str, int]] = field(default_factory=list)
     watched: list[tuple[list[dict[str, Any]], dict[str, Any]]] = field(default_factory=list)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
@@ -142,14 +143,26 @@ class FakeCollection:
                 raise DuplicateKeyError(f"E11000 duplicate key {key}")
 
     def find(
-        self, query: dict[str, Any], *, sort: list[tuple[str, int]] | None, skip: int, limit: int, session: Any = None
+        self,
+        query: dict[str, Any],
+        *,
+        projection: dict[str, int] | None = None,
+        sort: list[tuple[str, int]] | None,
+        skip: int,
+        limit: int,
+        session: Any = None,
     ) -> FakeCursor:
         self._record("find", query, sort=sort, skip=skip, limit=limit, session=session)
+        if projection is not None:
+            self.projections.append(projection)
         found = [doc for doc in self.docs if matches(doc, query)]
         for key, direction in reversed(sort or []):
             found.sort(key=lambda doc: cast("Any", doc.get(key)), reverse=direction == -1)
         found = found[skip:]
-        return FakeCursor(found[:limit] if limit else found)
+        found = found[:limit] if limit else found
+        if projection is not None:
+            found = [{key: value for key, value in doc.items() if key in projection} for doc in found]
+        return FakeCursor(found)
 
     async def find_one(self, query: dict[str, Any], *, session: Any = None) -> dict[str, Any] | None:
         self._record("find_one", query, session=session)

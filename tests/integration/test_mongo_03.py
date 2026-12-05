@@ -13,8 +13,17 @@ import pytest
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
-from bsonix import Change, MigrationLockedError, Migrations, connect, disconnect, run_in_transaction, transaction
-from tests.models import Config, Warn
+from bsonix import (
+    Change,
+    DuplicateKeyError,
+    MigrationLockedError,
+    Migrations,
+    connect,
+    disconnect,
+    run_in_transaction,
+    transaction,
+)
+from tests.models import Config, Reason, Warn
 
 URI = os.environ.get("BSONIX_TEST_URI")
 pytestmark = pytest.mark.skipif(URI is None, reason="BSONIX_TEST_URI is not set")
@@ -114,3 +123,30 @@ async def test_migrations_run_once_across_processes(db: AsyncDatabase[dict[str, 
     )
     with pytest.raises(MigrationLockedError):
         await blocked.apply(db, wait=0.6)
+
+
+async def test_bulk_select_and_nested_updates(db: AsyncDatabase[dict[str, Any]]) -> None:
+    async with Warn.bulk() as bulk:
+        for user in range(5):
+            bulk.insert(Warn(guild=1, user=user))
+        bulk.update_many(Warn.user >= 3, Warn.warns.inc(2))
+        bulk.delete_one(Warn.user == 0)
+        bulk.update_one((Warn.guild == 2) & (Warn.user == 9), Warn.warns.inc(1), upsert=True)
+    assert await Warn.count() == 5
+    assert [w.warns for w in await Warn.find(Warn.guild == 1).sort(Warn.user).to_list()] == [0, 0, 2, 2]
+
+    await Warn.update_one(Warn.user == 1, Warn.top.set(Reason(mod=1, text="a")))
+    await Warn.update_one(Warn.user == 1, Warn.top.at(Reason.text).set("b"), Warn.reasons.push(Reason(mod=2, text="c")))
+    found = await Warn.find_one(Warn.top.at(Reason.text) == "b", Warn.reasons.any(Reason.mod == 2))
+    assert found is not None and found.user == 1
+
+    partial = await Warn.find(Warn.user == 1).select(Warn.warns, Warn.saved).first()
+    assert partial is not None
+    partial.warns = 9
+    await partial.save()
+    stored = await Warn.find_one(Warn.user == 1)
+    assert stored is not None and (stored.warns, stored.top) == (9, Reason(mod=1, text="b"))
+
+    with pytest.raises(DuplicateKeyError):
+        async with Warn.bulk() as bulk:
+            bulk.insert(Warn(guild=1, user=1))
