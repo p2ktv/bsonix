@@ -15,6 +15,7 @@ from .codec import encode
 from .errors import DocumentNotFound, DuplicateKeyError
 from .expr import Filter, Query, compile_filters
 from .index import Index
+from .maintenance import IndexDiff, sync_indexes
 from .model import Model, is_coroutine_function
 from .query import FindQuery
 from .session import current_session
@@ -161,10 +162,9 @@ class Document(Model):
         return ChangeStream(cls, change_pipeline(compile_filters(filters), operations), options)
 
     @classmethod
-    async def sync_indexes(cls) -> list[str]:
-        """Create the declared indexes; MongoDB skips the ones that already exist. Returns their names."""
-        indexes = [index.to_model() for index in cls.declared_indexes()]
-        return await cls.__bsonix_collection__().create_indexes(indexes) if indexes else []
+    async def sync_indexes(cls, *, drop_extra: bool = False, dry_run: bool = False) -> IndexDiff:
+        """Create missing indexes, recreate changed ones (and drop undeclared ones with `drop_extra`)."""
+        return await sync_indexes(cls, drop_extra=drop_extra, dry_run=dry_run)
 
     @classmethod
     def declared_indexes(cls) -> list[Index]:

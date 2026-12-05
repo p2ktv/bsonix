@@ -128,6 +128,7 @@ class FakeCollection:
     sessions: list[tuple[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
     projections: list[dict[str, int]] = field(default_factory=list)
+    indexes: dict[str, dict[str, Any]] = field(default_factory=dict)
     watched: list[tuple[list[dict[str, Any]], dict[str, Any]]] = field(default_factory=list)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
@@ -253,7 +254,17 @@ class FakeCollection:
 
     async def create_indexes(self, indexes: list[Any]) -> list[str]:
         self._record("create_indexes", indexes)
+        for model in indexes:
+            document = dict(model.document)
+            self.indexes[document.pop("name")] = {**document, "key": list(document["key"].items())}
         return [model.document["name"] for model in indexes]
+
+    async def index_information(self) -> dict[str, dict[str, Any]]:
+        return {"_id_": {"key": [("_id", 1)]}, **self.indexes}
+
+    async def drop_index(self, name: str) -> None:
+        self._record("drop_index", name)
+        del self.indexes[name]
 
 
 class FakeDatabase:

@@ -12,6 +12,7 @@ Typed async ODM on `pymongo.AsyncMongoClient`. Python 3.12+, MIT. The first user
 - `changes.py`: `Change`, `ChangeStream`, `Document.watch()`. `migrations.py`: `Migrations` with a lock document in `bsonix_migrations`.
 - `bulk.py`: `Bulk` (`Document.bulk()`). `Expr.target` names the model and attribute a path ends at; updates are checked against it, so nested paths (`at()`) validate like top-level ones.
 - `_selected` (from `select()`) marks a partial document: reading, validating and hooks only see the loaded keys.
+- `versioning.py`: `Meta.version`, `@migrate`, `upgrade()` (called by `from_raw`, only for versioned models). `maintenance.py`: `index_diff`, `sync_indexes`, `upgrade_stored`. `cli.py`: the `bsonix` command.
 - `update.py`: `Update` and `compile_updates` (checks values against the fields). `containers.py`: `ModelList`, the write-through list a `list[EmbeddedDocument]` field returns.
 
 ## Rules

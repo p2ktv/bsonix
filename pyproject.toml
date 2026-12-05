@@ -19,6 +19,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+bsonix = "bsonix.cli:main"
+
 [dependency-groups]
 dev = [
     "basedpyright>=1.39.9",

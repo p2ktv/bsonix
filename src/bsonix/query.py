@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from .expr import Expr, Query, Sort
 from .session import current_session
+from .versioning import VERSION_KEY
 
 if TYPE_CHECKING:
     from .document import Document
@@ -39,7 +40,8 @@ class FindQuery[D: "Document"]:
         for f in fields:
             if "." in f.key:
                 raise ValueError(f"select() takes top-level fields, not {f.key!r}")
-        self._selected = frozenset({"_id", *(f.key for f in fields)})
+        always = ("_id", VERSION_KEY) if self._model.__bsonix_version__ else ("_id",)
+        self._selected = frozenset({*always, *(f.key for f in fields)})
         return self
 
     def skip(self, count: int) -> Self:

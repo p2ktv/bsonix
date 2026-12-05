@@ -12,6 +12,7 @@ from .containers import ModelList
 from .errors import ValidationError
 from .fields import MISSING, Field, FieldInfo, field
 from .validation import Checker, compile_checker
+from .versioning import VERSION_KEY, Step, collect_steps, upgrade
 
 _FIELD_ANNOTATION = re.compile(r"^(?:[\w.]+\.)?Field\[")
 _VALIDATOR_ATTR = "__bsonix_validator__"
@@ -77,6 +78,9 @@ class ModelMeta(type):
         # No `__dict__` on models: assigning a name that isn't a field (a typo) raises instead of passing silently.
         namespace.setdefault("__slots__", ())
         namespace["__bsonix_fields__"] = fields
+        meta_version = getattr(namespace.get("Meta"), "version", None)
+        inherited = max((getattr(base, "__bsonix_version__", 0) for base in bases), default=0)
+        namespace["__bsonix_version__"] = meta_version if isinstance(meta_version, int) else inherited
         namespace["__bsonix_resolved__"] = False
         return super().__new__(mcs, name, bases, namespace, **kwargs)
 
@@ -90,6 +94,9 @@ class Model(metaclass=ModelMeta):
     __bsonix_checkers__: ClassVar[dict[str, Checker]]
     __bsonix_validators__: ClassVar[dict[str, list[Callable[[Any], Any]]]]
     __bsonix_hooks__: ClassVar[dict[str, list[Callable[..., Any]]]]
+    # `Meta.version`: 0 for unversioned models, which store no version at all.
+    __bsonix_version__: ClassVar[int]
+    __bsonix_steps__: ClassVar[dict[int, Step]]
 
     if TYPE_CHECKING:
         # The stored document. Declared with `init=False` so `dataclass_transform` keeps it out of `__init__`.
@@ -112,6 +119,8 @@ class Model(metaclass=ModelMeta):
                 raise TypeError(f"{cls.__name__}() missing field {attr!r}")
         if values:
             raise TypeError(f"{cls.__name__}() got unknown fields {sorted(values)}")
+        if cls.__bsonix_version__:
+            data[VERSION_KEY] = cls.__bsonix_version__
         object.__setattr__(self, "_data", data)
         object.__setattr__(self, "_changed", None)
         object.__setattr__(self, "_selected", None)
@@ -124,8 +133,12 @@ class Model(metaclass=ModelMeta):
         `selected` marks a partial document (from `select()`): only those keys may be read, saved or validated.
         """
         obj = object.__new__(cls)
+        changed: set[str] | None = set()
+        # An upgraded document is written whole by the next `save()`; a partial one is upgraded only in memory.
+        if cls.__bsonix_version__ and upgrade(cls, raw) and selected is None:
+            changed = None
         object.__setattr__(obj, "_data", raw)
-        object.__setattr__(obj, "_changed", set[str]())
+        object.__setattr__(obj, "_changed", changed)
         object.__setattr__(obj, "_selected", selected)
         return obj
 
@@ -196,6 +209,7 @@ class Model(metaclass=ModelMeta):
         cls.__bsonix_checkers__ = checkers
         cls.__bsonix_validators__ = _collect(cls, _VALIDATOR_ATTR)
         cls.__bsonix_hooks__ = _collect(cls, _HOOK_ATTR)
+        cls.__bsonix_steps__ = collect_steps(cls, cls.__bsonix_version__)
         cls.__bsonix_resolved__ = True
 
 

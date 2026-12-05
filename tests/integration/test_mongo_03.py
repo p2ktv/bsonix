@@ -18,6 +18,7 @@ from bsonix import (
     DuplicateKeyError,
     MigrationLockedError,
     Migrations,
+    cli,
     connect,
     disconnect,
     run_in_transaction,
@@ -150,3 +151,31 @@ async def test_bulk_select_and_nested_updates(db: AsyncDatabase[dict[str, Any]])
     with pytest.raises(DuplicateKeyError):
         async with Warn.bulk() as bulk:
             bulk.insert(Warn(guild=1, user=1))
+
+
+async def test_cli_maintains_indexes_migrations_and_versions(
+    db: AsyncDatabase[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert URI is not None
+    base = ["--uri", URI, "--database", db.name]
+    # The CLI runs its own event loop (hence the thread) and connects itself; the registry is global.
+    await disconnect()
+
+    assert await asyncio.to_thread(cli.main, [*base, "indexes", "tests.models:Note"]) == 1
+    assert "+ " in capsys.readouterr().out
+    assert await asyncio.to_thread(cli.main, [*base, "indexes", "tests.models:Note", "--apply"]) == 0
+    assert await asyncio.to_thread(cli.main, [*base, "indexes", "tests.models:Note"]) == 0
+
+    assert await asyncio.to_thread(cli.main, [*base, "migrate", "tests.cli_targets", "--dry-run"]) == 0
+    assert "1 migration(s) pending" in capsys.readouterr().out
+    assert await asyncio.to_thread(cli.main, [*base, "migrate", "tests.cli_targets"]) == 0
+    assert await asyncio.to_thread(cli.main, [*base, "upgrade", "tests.models:Note", "--dry-run"]) == 0
+    assert "Note: 1 document(s) outdated" in capsys.readouterr().out
+    assert await asyncio.to_thread(cli.main, [*base, "upgrade", "tests.models:Note"]) == 0
+    assert "Note: 1 document(s) upgraded" in capsys.readouterr().out
+
+    client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(URI)
+    stored = await client[db.name].notes.find_one({}, {"_id": 0})
+    await client.close()
+    assert stored == {"text": "from v0", "tags": [], "_v": 2}
+    assert await asyncio.to_thread(cli.main, [*base, "indexes", "tests.nowhere"]) == 2

@@ -49,6 +49,9 @@ await warn.save()
 - Change streams: `async for change in Warn.watch(Warn.guild == 1)` yields typed `Change[Warn]` objects,
   resumable with `resume_after=change.token`.
 - Migrations: numbered steps applied once per database, with a lock so processes starting together don't race.
+  Per document: `Meta.version` plus `@migrate(n)` steps upgrade old documents as they are read.
+- CLI: `bsonix indexes app.models` reports index drift (exit 1, for CI) and fixes it with `--apply`;
+  `bsonix migrate app.migrations` and `bsonix upgrade app.models` run migrations and rewrite old documents.
 - Embedded documents (`EmbeddedDocument`), enums, literals, unions, lists and dicts.
 - Python 3.12+, PyMongo 4.13+.
 

@@ -5,7 +5,16 @@ from typing import Any, cast
 
 import pytest
 
-from bsonix import DocumentNotFound, DuplicateKeyError, Filter, NotConnectedError, ValidationError, bind, disconnect
+from bsonix import (
+    DocumentNotFound,
+    DuplicateKeyError,
+    Filter,
+    NotConnectedError,
+    ValidationError,
+    bind,
+    disconnect,
+    index_diff,
+)
 from tests.fakes import FakeCollection, FakeDatabase
 from tests.models import Config, Reason, Warn
 
@@ -154,3 +163,18 @@ async def test_sync_indexes(db: FakeDatabase) -> None:
 async def test_unregistered_model() -> None:
     with pytest.raises(NotConnectedError):
         await Warn.count()
+
+
+async def test_index_diff_and_dry_run(db: FakeDatabase) -> None:
+    await Warn.sync_indexes()
+    assert (await index_diff(Warn)).clean
+    _warns(db).indexes["old_1"] = {"key": [("old", 1)]}
+    _warns(db).indexes["last_1"]["expireAfterSeconds"] = 60
+    del _warns(db).indexes["guild_1"]
+
+    diff = await Warn.sync_indexes(dry_run=True)
+    assert diff.describe() == ["+ guild_1", "~ last_1", "- old_1"]
+    assert "guild_1" not in _warns(db).indexes
+
+    await Warn.sync_indexes(drop_extra=True)
+    assert (await index_diff(Warn)).clean

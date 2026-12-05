@@ -39,6 +39,10 @@ from .expr import Sort as Sort
 from .fields import Field as Field
 from .fields import field as field
 from .index import Index as Index
+from .maintenance import IndexDiff as IndexDiff
+from .maintenance import index_diff as index_diff
+from .maintenance import sync_indexes as sync_indexes
+from .maintenance import upgrade_stored as upgrade_stored
 from .migrations import Migration as Migration
 from .migrations import Migrations as Migrations
 from .model import (
@@ -58,5 +62,6 @@ from .session import current_session as current_session
 from .session import run_in_transaction as run_in_transaction
 from .session import transaction as transaction
 from .update import Update as Update
+from .versioning import migrate as migrate
 
 __version__ = "0.3.0.dev0"
