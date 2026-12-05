@@ -104,3 +104,10 @@ def test_aggregation_pipelines() -> None:
     # Each step returns a new pipeline, so a base can be shared.
     base = Warn.aggregate().match(Warn.guild == 1)
     assert len(base.limit(1).pipeline) == 2 and len(base.pipeline) == 1
+
+
+def test_cli_takes_packages_with_reexports(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["raw", "tests.pkg"]) == 0
+    out = capsys.readouterr().out
+    # `Own` lives in a submodule; `Warn` is only imported from elsewhere.
+    assert "class OwnRaw" in out and "WarnRaw" not in out

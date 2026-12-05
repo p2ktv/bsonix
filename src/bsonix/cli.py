@@ -157,11 +157,16 @@ def _load_models(target: str) -> list[type[Document]]:
     models = [
         value
         for value in vars(module).values()
-        if isinstance(value, type) and issubclass(value, Document) and value.__module__ == module.__name__
+        if isinstance(value, type) and issubclass(value, Document) and _defined_in(value, module.__name__)
     ]
     if not models:
         raise _TargetError(f"{target} defines no Document")
     return models
+
+
+def _defined_in(model: type, module_name: str) -> bool:
+    # A package counts the models its submodules define and it re-exports; imported third-party models don't.
+    return model.__module__ == module_name or model.__module__.startswith(f"{module_name}.")
 
 
 def _load_migrations(target: str) -> Migrations:
