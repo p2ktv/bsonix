@@ -77,3 +77,22 @@ def test_raw_module_imports_the_shape() -> None:
     assert "from app.shapes import SharedDict" in source
     assert "class SharedDict" not in source
     assert "    shared: SharedDict\n" in source
+
+
+class Node(EmbeddedDocument):
+    label: Field[str]
+    children: Field[list[Node]] = field(default_factory=list)
+
+
+class Tree(Document, collection="trees"):
+    root: Field[Node]
+
+
+def test_recursive_models() -> None:
+    hints = typing.get_type_hints(raw_type(Node))
+    assert typing.get_args(hints["children"])[0] is raw_type(Node)
+    source = render_raw_module([Tree])
+    assert 'children: NotRequired[list["NodeRaw"]]' in source
+    namespace: dict[str, object] = {}
+    exec(source, namespace)
+    assert json_schema(Tree)["$defs"]["NodeRaw"]["properties"]["children"]["items"] == {"$ref": "#/$defs/NodeRaw"}
