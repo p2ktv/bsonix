@@ -8,6 +8,7 @@ import pytest
 
 from bsonix import (
     Document,
+    EmbeddedDocument,
     Field,
     JsonObject,
     JsonValue,
@@ -57,3 +58,22 @@ async def test_upserts_without_defaults(db: FakeDatabase) -> None:
     await Legacy.update_one(Legacy.id == "a", Legacy.note.set("n"), upsert=True)
     method, args, _ = db["legacy"].calls[-1]
     assert (method, args[1]) == ("update_one", {"$set": {"note": "n"}})
+
+
+class Shared(EmbeddedDocument):
+    text: Field[str]
+
+    class Meta:
+        raw_name = "SharedDict"
+        raw_module = "app.shapes"
+
+
+class Owner(Document, collection="owners"):
+    shared: Field[Shared]
+
+
+def test_raw_module_imports_the_shape() -> None:
+    source = render_raw_module([Owner])
+    assert "from app.shapes import SharedDict" in source
+    assert "class SharedDict" not in source
+    assert "    shared: SharedDict\n" in source
