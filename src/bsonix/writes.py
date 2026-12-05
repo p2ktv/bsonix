@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any, Self, cast
+from typing import Any, ClassVar, Self, cast
 
 from pymongo import ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
@@ -19,6 +19,9 @@ class CollectionOps(Model):
     """The operations of `Document` that act on the collection rather than on one loaded document."""
 
     __slots__ = ()
+    # Upserts add the defaults of the fields they don't set (`$setOnInsert`); `upsert_defaults=False` on the class
+    # turns that off, for collections whose other writers rely on missing keys.
+    __bsonix_upsert_defaults__: ClassVar[bool] = True
 
     @classmethod
     def __bsonix_collection__(cls) -> AsyncCollection[dict[str, Any]]:
@@ -115,7 +118,7 @@ class CollectionOps(Model):
         cls, where: Filter[Self], updates: Iterable[Update[Self]], *, upsert: bool
     ) -> tuple[Query, Query]:
         update = compile_updates(cls, updates)
-        if upsert:
+        if upsert and cls.__bsonix_upsert_defaults__:
             defaults = _insert_defaults(cls, where.query, update)
             if defaults:
                 update.setdefault("$setOnInsert", {}).update(defaults)

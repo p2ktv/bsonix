@@ -34,6 +34,8 @@ class FieldInfo:
     unique: bool = False
     # None means "no key": assigning None removes it, and None is never stored.
     omit_none: bool = False
+    # Whether the key is required in the stored shape (`bsonix raw`, JSON Schema); None decides by the default.
+    required: bool | None = None
 
     @property
     def has_default(self) -> bool:
@@ -51,6 +53,7 @@ def field(
     index: bool = False,
     unique: bool = False,
     omit_none: bool = False,
+    required: bool | None = None,
     init: bool = True,
 ) -> Any:  # noqa: ANN401
     """Declare a field's default, its key in MongoDB (`key`, e.g. `"_id"`) and a single-field index.
@@ -63,7 +66,9 @@ def field(
         raise TypeError("init=False is reserved for bsonix internals")
     if omit_none and (default is not None or default_factory is not None):
         raise TypeError("omit_none=True needs default=None: a missing key reads as None")
-    return FieldInfo(default, default_factory, key, index, unique, omit_none)
+    if omit_none and required:
+        raise TypeError("an omit_none field can't be required in the stored shape")
+    return FieldInfo(default, default_factory, key, index, unique, omit_none, required)
 
 
 class Field[T]:

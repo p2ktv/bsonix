@@ -44,7 +44,8 @@ def raw_fields(model: type[Model]) -> list[tuple[str, object, bool]]:
         value_type: object = get_args(hints[attr])[0]
         if f.info.omit_none:
             value_type = _without_none(value_type)
-        out.append((f.key, value_type, total and not f.info.has_default))
+        required = f.info.required if f.info.required is not None else total and not f.info.has_default
+        out.append((f.key, value_type, required))
     if model.__bsonix_version__:
         out.append((VERSION_KEY, int, False))
     return out
@@ -242,5 +243,7 @@ def _render_type(tp: object, imports: set[str]) -> str:
         inner = ", ".join("..." if arg is Ellipsis else render(arg) for arg in args)
         return f"{name}[{inner}]"
     if isinstance(tp, typing.TypeAliasType):
-        return render(tp.__value__)
+        # By name: aliases can be recursive (`JsonValue`).
+        imports.add(f"from {tp.__module__} import {tp.__name__}")
+        return tp.__name__
     raise TypeError(f"bsonix raw: can't write {tp!r} as source")

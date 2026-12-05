@@ -32,9 +32,17 @@ class Document(CollectionOps):
     __slots__ = ()
     __bsonix_collection_name__: ClassVar[str]
 
-    def __init_subclass__(cls, *, collection: str | None = None, **kwargs: Any) -> None:  # noqa: ANN401
+    def __init_subclass__(
+        cls,
+        *,
+        collection: str | None = None,
+        upsert_defaults: bool | None = None,
+        **kwargs: Any,  # noqa: ANN401
+    ) -> None:
         super().__init_subclass__(**kwargs)
         cls.__bsonix_collection_name__ = collection or _snake_case(cls.__name__)
+        if upsert_defaults is not None:
+            cls.__bsonix_upsert_defaults__ = upsert_defaults
 
     @classmethod
     def __bsonix_collection__(cls) -> AsyncCollection[dict[str, Any]]:

@@ -50,6 +50,8 @@ from .expr import Sort as Sort
 from .fields import Field as Field
 from .fields import field as field
 from .index import Index as Index
+from .json import JsonObject as JsonObject
+from .json import JsonValue as JsonValue
 from .maintenance import IndexDiff as IndexDiff
 from .maintenance import index_diff as index_diff
 from .maintenance import sync_indexes as sync_indexes

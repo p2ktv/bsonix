@@ -9,6 +9,7 @@ from typing import Any, Literal, get_args, get_origin
 from bson import ObjectId
 
 from .constraints import Ge, Gt, Le, Len, Lt, Regex
+from .json import JsonValue
 from .model import Model
 from .raw import raw_fields, raw_name
 
@@ -86,6 +87,8 @@ def _schema(tp: object, defs: dict[str, JsonSchema]) -> JsonSchema:
         }
     if origin is dict or tp is dict:
         return {"type": "object", "additionalProperties": _schema(args[1], defs) if len(args) == 2 else {}}
+    if tp is JsonValue:
+        return {}
     if isinstance(tp, typing.TypeAliasType):
         return _schema(tp.__value__, defs)
     raise TypeError(f"bsonix: no JSON Schema form for {tp!r}")
