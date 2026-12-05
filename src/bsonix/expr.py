@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, cast, final
+
+from .codec import encode
+
+if TYPE_CHECKING:
+    from .model import Model
+
+
+# A MongoDB query document as the driver takes it.
+type Query = dict[str, Any]
+
+
+@final
+class Filter[M: "Model"]:
+    """A query on the model `M`. Combine with `&`, `|` and `~`; pass to `find`, `count` and friends."""
+
+    __slots__ = ("query",)
+
+    def __init__(self, query: Query) -> None:
+        self.query = query
+
+    def __and__(self, other: Filter[M]) -> Filter[M]:
+        return Filter({"$and": [*_flatten("$and", self.query), *_flatten("$and", other.query)]})
+
+    def __or__(self, other: Filter[M]) -> Filter[M]:
+        return Filter({"$or": [*_flatten("$or", self.query), *_flatten("$or", other.query)]})
+
+    def __invert__(self) -> Filter[M]:
+        return Filter({"$nor": [self.query]})
+
+    def __repr__(self) -> str:
+        return f"Filter({self.query!r})"
+
+    @staticmethod
+    def raw(query: Mapping[str, Any]) -> Filter[Any]:
+        """Wrap a hand-written query; the escape hatch for operators bsonix doesn't model yet."""
+        return Filter(dict(query))
+
+
+@final
+class Sort[M: "Model"]:
+    """A sort key on the model `M`: `-Model.field` or `Model.field.desc()` sorts descending."""
+
+    __slots__ = ("direction", "key")
+
+    def __init__(self, key: str, direction: Literal[1, -1]) -> None:
+        self.key = key
+        self.direction: Literal[1, -1] = direction
+
+    def __repr__(self) -> str:
+        return f"Sort({self.key!r}, {self.direction})"
+
+
+@final
+class Expr[T, M: "Model"]:
+    """A field of the model `M` holding `T`, as `Model.field` returns it. Operators build `Filter[M]`."""
+
+    __slots__ = ("key",)
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+
+    # `==` builds a filter instead of comparing, like SQLAlchemy columns.
+    def __eq__(self, other: T) -> Filter[M]:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
+        return self._op("$eq", other)
+
+    def __ne__(self, other: T) -> Filter[M]:  # type: ignore[override]  # pyright: ignore[reportIncompatibleMethodOverride]
+        return self._op("$ne", other)
+
+    def __lt__(self, other: T) -> Filter[M]:
+        return self._op("$lt", other)
+
+    def __le__(self, other: T) -> Filter[M]:
+        return self._op("$lte", other)
+
+    def __gt__(self, other: T) -> Filter[M]:
+        return self._op("$gt", other)
+
+    def __ge__(self, other: T) -> Filter[M]:
+        return self._op("$gte", other)
+
+    def __neg__(self) -> Sort[M]:
+        return Sort(self.key, -1)
+
+    def __hash__(self) -> int:
+        return hash(("bsonix.Expr", self.key))
+
+    def __repr__(self) -> str:
+        return f"Expr({self.key!r})"
+
+    def asc(self) -> Sort[M]:
+        return Sort(self.key, 1)
+
+    def desc(self) -> Sort[M]:
+        return Sort(self.key, -1)
+
+    def in_(self, values: Iterable[T]) -> Filter[M]:
+        return Filter({self.key: {"$in": [encode(value) for value in values]}})
+
+    def not_in(self, values: Iterable[T]) -> Filter[M]:
+        return Filter({self.key: {"$nin": [encode(value) for value in values]}})
+
+    def exists(self, exists: bool = True) -> Filter[M]:
+        """Whether the document has this field at all (a stored `None` counts as present)."""
+        return Filter({self.key: {"$exists": exists}})
+
+    def is_null(self) -> Filter[M]:
+        """The field is `None` or missing."""
+        return Filter({self.key: None})
+
+    def matches(self, pattern: str, *, ignore_case: bool = False) -> Filter[M]:
+        """A regular expression search on a string field."""
+        query: Query = {"$regex": pattern}
+        if ignore_case:
+            query["$options"] = "i"
+        return Filter({self.key: query})
+
+    def startswith(self, prefix: str) -> Filter[M]:
+        """A prefix match; uses an index on the field."""
+        return Filter({self.key: {"$regex": f"^{re.escape(prefix)}"}})
+
+    def _op(self, op: str, value: object) -> Filter[M]:
+        encoded = encode(value)
+        return Filter({self.key: encoded if op == "$eq" and not isinstance(encoded, dict) else {op: encoded}})
+
+
+def _flatten(op: str, query: Query) -> list[Query]:
+    # `a & b & c` becomes one `$and` with three parts instead of nested pairs.
+    parts: object = query.get(op)
+    if len(query) == 1 and isinstance(parts, list):
+        return [cast("Query", part) for part in cast("list[object]", parts) if isinstance(part, dict)]
+    return [query]
+
+
+def compile_filters(filters: Iterable[Filter[Any]]) -> Query:
+    """Merge filters into one query: one filter as is, several under `$and`."""
+    queries = [f.query for f in filters]
+    if not queries:
+        return {}
+    if len(queries) == 1:
+        return queries[0]
+    return {"$and": queries}

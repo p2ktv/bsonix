@@ -1,0 +1,19 @@
+# bsonix
+
+Typed async ODM on `pymongo.AsyncMongoClient`. Python 3.12+, MIT. The first user is the AutoMod bot (`~/automod`).
+
+## Layout
+
+- `model.py`: `ModelMeta` (`dataclass_transform`), `Model`, `EmbeddedDocument`, `@validator`, `@before_save`. Field types resolve lazily on first use.
+- `fields.py`: `Field[T]` descriptor (class access: `Expr`, instance access: the stored value), `field()`.
+- `expr.py`: `Expr`, `Filter`, `Sort`. `query.py`: `FindQuery`. `document.py`: `Document` CRUD. `client.py`: `connect`, `bind`, registry.
+- `validation.py`: checkers compiled once per field. `codec.py`: `encode` for writes and query values.
+
+## Rules
+
+- Models keep the stored dict (`_data`) as is: reads never copy or validate, writes validate.
+- Every public type must survive Pyright strict and mypy strict. `tests/typing/check_api.py` pins inferred types and expected errors; each checker reads only its own ignore comments, so an expected error that disappears fails CI.
+- `field()` must keep `init` in its signature: `dataclass_transform` needs it to exclude `_data`. The DB key is `key=`, never `alias=` (that one renames the constructor parameter).
+- Models get `__slots__ = ()` from the metaclass, so a typo in an attribute name raises at runtime and in the type checker.
+- Code style as in the AutoMod bot: no module docstrings, comments only for why, full annotations, no em-dashes.
+- Before finishing: `uv run ruff check . && uv run ruff format --check . && uv run basedpyright && uv run mypy && uv run pytest`.

@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any, Self
+
+from .expr import Expr, Query, Sort
+
+if TYPE_CHECKING:
+    from .document import Document
+
+
+class FindQuery[D: "Document"]:
+    """A pending `find`: chain `sort`, `skip` and `limit`, then await `to_list()`, `first()` or iterate it."""
+
+    __slots__ = ("_limit", "_model", "_query", "_skip", "_sort")
+
+    def __init__(self, model: type[D], query: Query) -> None:
+        self._model = model
+        self._query = query
+        self._sort: list[tuple[str, int]] = []
+        self._skip = 0
+        self._limit = 0
+
+    @property
+    def query(self) -> Query:
+        """The filter as it is sent to MongoDB."""
+        return self._query
+
+    def sort(self, *keys: Sort[D] | Expr[Any, D]) -> Self:
+        for key in keys:
+            self._sort.append((key.key, key.direction) if isinstance(key, Sort) else (key.key, 1))
+        return self
+
+    def skip(self, count: int) -> Self:
+        self._skip = count
+        return self
+
+    def limit(self, count: int) -> Self:
+        self._limit = count
+        return self
+
+    async def to_list(self) -> list[D]:
+        build = self._model.from_raw
+        return [build(raw) for raw in await self._cursor().to_list()]
+
+    async def first(self) -> D | None:
+        self._limit = 1
+        found = await self._cursor().to_list()
+        return self._model.from_raw(found[0]) if found else None
+
+    async def count(self) -> int:
+        """Count the matching documents, honouring `skip` and `limit`."""
+        options: dict[str, Any] = {}
+        if self._skip:
+            options["skip"] = self._skip
+        if self._limit:
+            options["limit"] = self._limit
+        return await self._model.__bsonix_collection__().count_documents(self._query, **options)
+
+    async def __aiter__(self) -> AsyncIterator[D]:
+        build = self._model.from_raw
+        async for raw in self._cursor():
+            yield build(raw)
+
+    def _cursor(self) -> Any:  # noqa: ANN401
+        return self._model.__bsonix_collection__().find(
+            self._query, sort=self._sort or None, skip=self._skip, limit=self._limit
+        )

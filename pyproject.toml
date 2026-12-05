@@ -1,0 +1,68 @@
+[project]
+name = "bsonix"
+version = "0.1.0.dev0"
+description = "A fully typed async ODM for MongoDB, built on PyMongo's native asyncio client"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["pymongo>=4.13,<5"]
+keywords = ["mongodb", "odm", "asyncio", "typing", "pymongo"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Typing :: Typed",
+]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.39.9",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "pytest-asyncio>=1.2",
+    "ruff>=0.15.20",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bsonix"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/integration"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF", "ANN"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN401"]
+
+[tool.basedpyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["src", "tests"]
+# Typing tests mark lines that must stay errors. Each checker reads only its own comments (`# pyright: ignore`
+# here, `# type: ignore` for mypy), so an expected error that disappears fails both runs.
+enableTypeIgnoreComments = false
+reportUnnecessaryTypeIgnoreComment = "error"
+reportPrivateUsage = "none"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests/typing"]
+warn_unused_ignores = true
