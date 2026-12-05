@@ -1,6 +1,6 @@
 [project]
 name = "bsonix"
-version = "0.3.0.dev0"
+version = "0.4.0.dev0"
 description = "A fully typed async ODM for MongoDB, built on PyMongo's native asyncio client"
 readme = "README.md"
 license = "MIT"
@@ -23,6 +23,9 @@ classifiers = [
 bsonix = "bsonix.cli:main"
 
 [dependency-groups]
+bench = [
+    "beanie>=2.2.0",
+]
 dev = [
     "basedpyright>=1.39.9",
     "mypy>=1.18",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, final, overload
+from typing import TYPE_CHECKING, Any, cast, final, overload
 
 from .codec import encode
 from .errors import MissingFieldError
@@ -67,12 +67,13 @@ class Field[T]:
     Instances keep the stored document as is; reads return its values without copying or validating.
     """
 
-    __slots__ = ("info", "key", "name", "wrap")
+    __slots__ = ("info", "key", "name", "single", "wrap")
 
     def __init__(self, name: str, info: FieldInfo) -> None:
         self.name = name
         self.info = info
         self.key = info.key or name
+        self.single = frozenset((self.key,))
         # Set when the model resolves its annotations: turns a stored dict back into an embedded model.
         self.wrap: Callable[[Any], Any] | _Missing | None = MISSING
 
@@ -83,24 +84,33 @@ class Field[T]:
     def __get__(self, obj: Model | None, owner: type[Model] | None = None) -> Any:
         if obj is None:
             return Expr[T, Any](self.key, (owner, self.name) if owner is not None else None)
-        data = obj._data
+        # The hot path of every read: kept to a dict lookup, a type check and a return.
         try:
-            raw = data[self.key]
+            raw = obj._data[self.key]
         except KeyError:
-            if obj._selected is not None and self.key not in obj._selected:
-                raise MissingFieldError(f"{type(obj).__name__}.{self.name} wasn't loaded: add it to select()") from None
-            if not self.info.has_default:
-                raise MissingFieldError(f"{type(obj).__name__} has no value for {self.name!r}") from None
-            raw = data[self.key] = encode(self.info.make_default())
-            _mark(obj, self.key)
-        if _mutable(raw):
-            # Lists and embedded documents can change in place, unseen by `__set__`: `save()` writes them too.
-            _mark(obj, self.key)
+            raw = self._default(obj)
+        kind = raw.__class__
+        if kind is list or kind is dict:
+            # Lists and embedded documents can change in place, unseen by `__set__`: `save()` checks and writes them.
+            mark(obj, self.key, self.single)
         wrap = self.wrap
+        if wrap is None or raw is None:
+            return raw
         if isinstance(wrap, _Missing):
             type(obj).__bsonix_resolve__()
             wrap = self.wrap
-        return raw if wrap is None or raw is None or isinstance(wrap, _Missing) else wrap(raw)
+            if wrap is None or isinstance(wrap, _Missing):
+                return raw
+        return wrap(raw)
+
+    def _default(self, obj: Model) -> object:
+        if obj._selected is not None and self.key not in obj._selected:
+            raise MissingFieldError(f"{type(obj).__name__}.{self.name} wasn't loaded: add it to select()")
+        if not self.info.has_default:
+            raise MissingFieldError(f"{type(obj).__name__} has no value for {self.name!r}")
+        raw = obj._data[self.key] = encode(self.info.make_default())
+        mark(obj, self.key, self.single)
+        return raw
 
     def __set__(self, obj: Model, value: T) -> None:
         encoded = encode(value)
@@ -109,17 +119,28 @@ class Field[T]:
         if self.key in data and data[self.key] == encoded:
             return
         data[self.key] = encoded
-        _mark(obj, self.key)
+        mark(obj, self.key, self.single)
 
     def __repr__(self) -> str:
         return f"Field({self.name!r}, key={self.key!r})"
 
 
-def _mark(obj: Model, key: str) -> None:
+def _set_changed_slowly(obj: Model, value: frozenset[str] | set[str]) -> None:
+    object.__setattr__(obj, "_changed", value)
+
+
+# Replaced by `model` once `Model` exists with the slot's own (faster) setter.
+set_changed: Callable[[Model, frozenset[str] | set[str]], None] = _set_changed_slowly
+
+
+def mark(obj: Model, key: str, single: frozenset[str]) -> None:
+    """Note a changed key for `save()`. The first one stores the field's shared `{key}`, so a read that touches a
+    single list or dict allocates nothing; a second key makes a set of its own."""
     changed = obj._changed
-    if changed is not None:
-        changed.add(key)
-
-
-def _mutable(raw: object) -> bool:
-    return isinstance(raw, list | dict)
+    if changed is None:
+        set_changed(obj, single)
+    elif changed.__class__ is frozenset:
+        if key not in changed:
+            set_changed(obj, {*changed, key})
+    else:
+        cast("set[str]", changed).add(key)

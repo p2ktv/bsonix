@@ -94,7 +94,7 @@ class Bulk[D: "Document"]:
                 raise DuplicateKeyError(str(exc)) from exc
             raise
         for document in inserts:
-            object.__setattr__(document, "_changed", set[str]())
+            document._mark_stored()
         return BulkResult(
             inserted=result.inserted_count,
             matched=result.matched_count,

@@ -86,7 +86,7 @@ class Document(Model):
             except PyMongoDuplicateKeyError as exc:
                 raise DuplicateKeyError(str(exc)) from exc
             for doc in docs:
-                object.__setattr__(doc, "_changed", set[str]())
+                doc._mark_stored()
         return docs
 
     @classmethod
@@ -183,7 +183,7 @@ class Document(Model):
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         self._data["_id"] = result.inserted_id
-        object.__setattr__(self, "_changed", set[str]())
+        self._mark_stored()
         return self
 
     async def save(self) -> Self:
@@ -193,13 +193,13 @@ class Document(Model):
         were assigned or read as lists or embedded documents (which can change in place) with `$set`, so concurrent
         updates to other fields survive. Nothing changed, nothing is written.
         """
-        if self._changed is None and self.pk is None:
+        if self._whole and self.pk is None:
             return await self.insert()
         await self._before_save()
         changed = self._changed
         collection = self.__bsonix_collection__()
         try:
-            if changed is None:
+            if self._whole:
                 await collection.replace_one({"_id": self.pk}, self._data, upsert=True, session=current_session())
             elif changed:
                 data = self._data
@@ -209,7 +209,7 @@ class Document(Model):
                     raise DocumentNotFound(f"{type(self).__name__} {self.pk!r} was deleted before save()")
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
-        object.__setattr__(self, "_changed", set[str]())
+        self._mark_stored()
         return self
 
     async def update(self, *updates: Update[Self]) -> Self:
@@ -222,9 +222,7 @@ class Document(Model):
         fresh = await type(self).find_one_and_update(Filter({"_id": self.pk}), *updates)
         if fresh is None:
             raise DocumentNotFound(f"No {type(self).__name__} with _id {self.pk!r}")
-        object.__setattr__(self, "_data", fresh._data)
-        object.__setattr__(self, "_changed", set[str]())
-        object.__setattr__(self, "_selected", None)
+        self._load(fresh._data)
         return self
 
     async def delete(self) -> bool:
@@ -237,9 +235,7 @@ class Document(Model):
     async def reload(self) -> Self:
         """Replace the local values with the stored ones."""
         fresh = await type(self).get(self.pk)
-        object.__setattr__(self, "_data", fresh._data)
-        object.__setattr__(self, "_changed", set[str]())
-        object.__setattr__(self, "_selected", None)
+        self._load(fresh._data)
         return self
 
     async def _before_save(self) -> None:
@@ -249,7 +245,9 @@ class Document(Model):
                 await hook(self)
             else:
                 hook(self)
-        self.validate()
+        # The constructor checked the rest; reads are trusted until something changes.
+        if self._changed:
+            self.validate(only=self._changed)
 
 
 def _insert_defaults(model: type[Document], query: Query, update: Query) -> dict[str, object]:

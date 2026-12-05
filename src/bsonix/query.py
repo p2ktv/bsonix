@@ -53,8 +53,8 @@ class FindQuery[D: "Document"]:
         return self
 
     async def to_list(self) -> list[D]:
-        build, selected = self._model.from_raw, self._selected
-        return [build(raw, selected=selected) for raw in await self._cursor().to_list()]
+        build = self._model.__bsonix_builder__(self._selected)
+        return [build(raw) for raw in await self._cursor().to_list()]
 
     async def first(self) -> D | None:
         self._limit = 1
@@ -73,9 +73,9 @@ class FindQuery[D: "Document"]:
         )
 
     async def __aiter__(self) -> AsyncIterator[D]:
-        build, selected = self._model.from_raw, self._selected
+        build = self._model.__bsonix_builder__(self._selected)
         async for raw in self._cursor():
-            yield build(raw, selected=selected)
+            yield build(raw)
 
     def _cursor(self) -> Any:  # noqa: ANN401
         return self._model.__bsonix_collection__().find(

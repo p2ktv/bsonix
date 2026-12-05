@@ -4,11 +4,14 @@ import inspect
 import re
 import sys
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, dataclass_transform, get_args, get_origin
 
+from . import fields as fields_module
 from .codec import encode
 from .containers import ModelList
+from .descriptors import Guarded, PlainField, guard, is_plain
 from .errors import ValidationError
 from .fields import MISSING, Field, FieldInfo, field
 from .validation import Checker, compile_checker
@@ -75,8 +78,10 @@ class ModelMeta(type):
                 value = namespace.get(attr, MISSING)
                 info = value if isinstance(value, FieldInfo) else FieldInfo(default=value)
                 fields[attr] = namespace[attr] = Field(attr, info)
-        # No `__dict__` on models: assigning a name that isn't a field (a typo) raises instead of passing silently.
+        # Models get their `__dict__` from `Model` (the stored document); `__setattr__` rejects names that aren't
+        # fields, so a typo raises instead of passing silently.
         namespace.setdefault("__slots__", ())
+        guard(namespace)
         namespace["__bsonix_fields__"] = fields
         meta_version = getattr(namespace.get("Meta"), "version", None)
         inherited = max((getattr(base, "__bsonix_version__", 0) for base in bases), default=0)
@@ -88,10 +93,12 @@ class ModelMeta(type):
 class Model(metaclass=ModelMeta):
     """Base of documents and embedded documents: a typed view over the stored dict."""
 
-    __slots__ = ("_changed", "_data", "_selected")
+    __slots__ = ("__dict__", "_changed", "_data", "_selected", "_whole")
     __bsonix_fields__: ClassVar[dict[str, Field[Any]]]
     __bsonix_resolved__: ClassVar[bool]
     __bsonix_checkers__: ClassVar[dict[str, Checker]]
+    # Per field, resolved once: attribute, stored key, has a default, checker, validators.
+    __bsonix_plan__: ClassVar[tuple[tuple[str, str, bool, Checker, tuple[Callable[[Any], Any], ...]], ...]]
     __bsonix_validators__: ClassVar[dict[str, list[Callable[[Any], Any]]]]
     __bsonix_hooks__: ClassVar[dict[str, list[Callable[..., Any]]]]
     # `Meta.version`: 0 for unversioned models, which store no version at all.
@@ -101,29 +108,38 @@ class Model(metaclass=ModelMeta):
     if TYPE_CHECKING:
         # The stored document. Declared with `init=False` so `dataclass_transform` keeps it out of `__init__`.
         _data: dict[str, Any] = field(init=False)
-        # Keys `save()` writes: None writes the whole document (it was never stored), otherwise these with `$set`.
-        _changed: set[str] | None = field(init=False)
+        # Keys assigned (or read as lists and dicts, which change in place) since the last check or write:
+        # `save()` validates these and sends them with `$set`.
+        # None until the first change: reads build many models, and an empty set each costs allocations and GC work.
+        _changed: set[str] | frozenset[str] | None = field(init=False)
+        # `save()` writes the whole document: it was never stored, or a read upgraded it to a new version.
+        _whole: bool = field(init=False)
         # The keys a `select()` loaded; None for a whole document. Other fields raise instead of showing defaults.
         _selected: frozenset[str] | None = field(init=False)
 
     def __init__(self, **values: Any) -> None:  # noqa: ANN401
         cls = type(self)
-        cls.__bsonix_resolve__()
+        if not cls.__dict__.get("__bsonix_resolved__", False):
+            cls.__bsonix_resolve__()
+        fields = cls.__bsonix_fields__
         data: dict[str, Any] = {}
-        for attr, f in cls.__bsonix_fields__.items():
-            if attr in values:
-                data[f.key] = encode(values.pop(attr))
+        for attr, f in fields.items():
+            value = values.get(attr, MISSING)
+            if value is not MISSING:
+                data[f.key] = encode(value)
             elif f.info.has_default:
                 data[f.key] = encode(f.info.make_default())
             else:
                 raise TypeError(f"{cls.__name__}() missing field {attr!r}")
-        if values:
-            raise TypeError(f"{cls.__name__}() got unknown fields {sorted(values)}")
+        if len(values) > len(data) or any(attr not in fields for attr in values):
+            raise TypeError(f"{cls.__name__}() got unknown fields {sorted(set(values) - set(fields))}")
         if cls.__bsonix_version__:
             data[VERSION_KEY] = cls.__bsonix_version__
-        object.__setattr__(self, "_data", data)
-        object.__setattr__(self, "_changed", None)
-        object.__setattr__(self, "_selected", None)
+        _set_data(self, data)
+        _set_dict(self, data)
+        _set_changed(self, None)
+        _set_selected(self, None)
+        _set_whole(self, True)
         self.validate()
 
     @classmethod
@@ -132,27 +148,72 @@ class Model(metaclass=ModelMeta):
 
         `selected` marks a partial document (from `select()`): only those keys may be read, saved or validated.
         """
-        obj = object.__new__(cls)
-        changed: set[str] | None = set()
-        # An upgraded document is written whole by the next `save()`; a partial one is upgraded only in memory.
-        if cls.__bsonix_version__ and upgrade(cls, raw) and selected is None:
-            changed = None
-        object.__setattr__(obj, "_data", raw)
-        object.__setattr__(obj, "_changed", changed)
-        object.__setattr__(obj, "_selected", selected)
+        obj = _new(cls)
+        _set_data(obj, raw)
+        _set_dict(obj, raw)
+        _set_changed(obj, None)
+        # `_selected` and `_whole` stay unset on the common path: `__getattr__` supplies their defaults.
+        if selected is not None:
+            _set_selected(obj, selected)
+        # An upgraded document is checked and written whole by the next `save()`; a partial one is upgraded only in
+        # memory.
+        elif cls.__bsonix_version__ and upgrade(cls, raw):
+            _set_changed(obj, {f.key for f in cls.__bsonix_fields__.values()})
+            _set_whole(obj, True)
         return obj
+
+    @classmethod
+    def __bsonix_builder__(cls, selected: frozenset[str] | None = None) -> Callable[[dict[str, Any]], Self]:
+        """`from_raw` for many documents of one query, without its per-call checks where they don't apply."""
+        if selected is not None or cls.__bsonix_version__:
+            return lambda raw: cls.from_raw(raw, selected=selected)
+        return partial(_build, cls)
+
+    if not TYPE_CHECKING:
+        # Hidden from type checkers, which would otherwise accept any attribute name on models.
+        def __setattr__(self, name: str, value: object) -> None:
+            field = type(self).__bsonix_fields__.get(name)
+            if field is None:
+                raise AttributeError(f"{type(self).__name__!r} object has no field {name!r}")
+            field.__set__(self, value)
+
+        def __getattr__(self, name: str) -> object:
+            if name == "_selected":
+                return None
+            if name == "_whole":
+                return False
+            fields = type(self).__bsonix_fields__
+            if name in fields:
+                # A field raised `MissingFieldError` (an `AttributeError`); raise it again instead of hiding it.
+                return fields[name].__get__(self, type(self))
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
+
+    def _load(self, raw: dict[str, Any]) -> None:
+        """Replace the document with a freshly read one."""
+        _set_data(self, raw)
+        _set_dict(self, raw)
+        _set_selected(self, None)
+        self._mark_stored()
+
+    def _mark_stored(self) -> None:
+        """The document now matches the stored one: nothing to check or write."""
+        _set_changed(self, None)
+        _set_whole(self, False)
 
     def to_raw(self) -> dict[str, Any]:
         """Return the document as it is stored (the same dict, not a copy)."""
         return self._data
 
-    def validate(self) -> Self:
-        """Check every field against its type, constraints and validators; raise `ValidationError` with all problems."""
+    def validate(self, *, only: Iterable[str] | None = None) -> Self:
+        """Check every field (or the stored keys in `only`) against its type, constraints and validators; raise
+        `ValidationError` with all problems. Values are normalized in place (enums to values, ints to floats)."""
+        keys = self._selected
+        if only is not None:
+            keys = frozenset(only) if keys is None else keys & frozenset(only)
         errors: list[tuple[str, str]] = []
-        checked = type(self).__bsonix_check__(self._data, "", errors, only=self._selected)
+        type(self).__bsonix_check__(self._data, "", errors, only=keys)
         if errors:
             raise ValidationError(type(self).__name__, errors)
-        self._data.update(checked)
         return self
 
     def __eq__(self, other: object) -> bool:
@@ -168,18 +229,29 @@ class Model(metaclass=ModelMeta):
     def __bsonix_check__(
         cls, data: dict[str, Any], prefix: str, errors: list[tuple[str, str]], *, only: frozenset[str] | None = None
     ) -> dict[str, Any]:
-        cls.__bsonix_resolve__()
-        out: dict[str, Any] = {}
-        for attr, f in cls.__bsonix_fields__.items():
-            if only is not None and f.key not in only:
+        """Check `data` in place (normalizing values) and return it."""
+        if not cls.__dict__.get("__bsonix_resolved__", False):
+            cls.__bsonix_resolve__()
+        for attr, key, has_default, checker, validators in cls.__bsonix_plan__:
+            if only is not None and key not in only:
                 continue
-            path = f"{prefix}{attr}"
-            if f.key not in data:
-                if not f.info.has_default:
+            path = f"{prefix}{attr}" if prefix else attr
+            if key not in data:
+                if not has_default:
                     errors.append((path, "field required"))
                 continue
-            out[f.key] = cls.__bsonix_check_field__(attr, data[f.key], path, errors)
-        return {**data, **out}
+            value = data[key]
+            before = len(errors)
+            checked = checker(value, path, errors)
+            if validators and len(errors) == before:
+                for check in validators:
+                    try:
+                        checked = encode(check(checked))
+                    except ValueError as exc:
+                        errors.append((path, str(exc)))
+            if checked is not value:
+                data[key] = checked
+        return data
 
     @classmethod
     def __bsonix_check_field__(cls, attr: str, value: object, path: str, errors: list[tuple[str, str]]) -> object:
@@ -206,11 +278,37 @@ class Model(metaclass=ModelMeta):
             value_type = _field_value_type(hints[attr])
             checkers[attr] = compile_checker(value_type)
             f.wrap = _wrapper(value_type)
+            # Read straight from the instance dict from now on (see `descriptors`); the stored key must match the
+            # attribute name for that.
+            if f.wrap is None and f.key == attr and is_plain(value_type):
+                type.__setattr__(cls, attr, PlainField(f))
         cls.__bsonix_checkers__ = checkers
         cls.__bsonix_validators__ = _collect(cls, _VALIDATOR_ATTR)
+        cls.__bsonix_plan__ = tuple(
+            (attr, f.key, f.info.has_default, checkers[attr], tuple(cls.__bsonix_validators__.get(attr, ())))
+            for attr, f in cls.__bsonix_fields__.items()
+        )
         cls.__bsonix_hooks__ = _collect(cls, _HOOK_ATTR)
         cls.__bsonix_steps__ = collect_steps(cls, cls.__bsonix_version__)
         cls.__bsonix_resolved__ = True
+
+
+# Slot setters and `object.__new__`, bound once: reads build every model through these.
+_new = object.__new__
+_set_data = cast("Any", Model)._data.__set__
+_set_changed = cast("Any", Model)._changed.__set__
+fields_module.set_changed = _set_changed
+_set_selected = cast("Any", Model)._selected.__set__
+_set_whole = cast("Any", Model)._whole.__set__
+_set_dict = Model.__dict__["__dict__"].__set__
+
+
+def _build[M: Model](cls: type[M], raw: dict[str, Any]) -> M:
+    obj = _new(cls)
+    _set_data(obj, raw)
+    _set_dict(obj, raw)
+    _set_changed(obj, None)
+    return obj
 
 
 class EmbeddedDocument(Model):
@@ -257,7 +355,10 @@ def _collect(cls: type, marker: str) -> dict[str, list[Callable[..., Any]]]:
 
 
 def _unwrap(value: object) -> object:
-    # `@validator` sits on top of `@classmethod`; the marker lives on the function inside.
+    # Methods are `Guarded` (see `descriptors`), and `@validator` sits on top of `@classmethod`: the marker lives on
+    # the function inside both.
+    if isinstance(value, Guarded):
+        value = cast("object", value.inner)
     if isinstance(value, classmethod | staticmethod):
         return cast("object", value.__func__)
     return value

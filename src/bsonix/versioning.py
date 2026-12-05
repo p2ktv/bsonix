@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
+from .descriptors import Guarded
 from .errors import BsonixError
 
 if TYPE_CHECKING:
@@ -53,6 +54,8 @@ def collect_steps(cls: type[Model], version: int) -> dict[int, Step]:
 
 
 def _unwrap(value: object) -> object:
+    if isinstance(value, Guarded):
+        value = cast("object", value.inner)
     if isinstance(value, staticmethod):
         return cast("object", value.__func__)
     return value
