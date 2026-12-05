@@ -76,6 +76,12 @@ class ModelMeta(type):
             fields.update(getattr(base, "__bsonix_fields__", {}))
         for attr, annotation in _own_annotations(namespace).items():
             if _is_field_annotation(annotation):
+                taken = next(
+                    (base for base in bases for k in base.__mro__ if attr in vars(k) and attr not in fields), None
+                )
+                if taken is not None or attr.startswith("_"):
+                    # A field would hide the method (`Model.count()` stopping to work) or bsonix's own state.
+                    raise TypeError(f"{name}.{attr}: the name is taken by {taken.__name__ if taken else 'bsonix'}")
                 value = namespace.get(attr, MISSING)
                 info = value if isinstance(value, FieldInfo) else FieldInfo(default=value)
                 fields[attr] = namespace[attr] = Field(attr, info)
