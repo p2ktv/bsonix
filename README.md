@@ -54,7 +54,8 @@ await warn.save()
   `bsonix migrate app.migrations` and `bsonix upgrade app.models` run migrations and rewrite old documents.
 - Embedded documents (`EmbeddedDocument`), enums, literals, unions, lists and dicts.
 - Fast: reads of plain fields go straight to the stored dict in C. With 50 fields, reading 5000 documents costs
-  about 6% more than raw PyMongo and is 3.6x faster than Beanie; writes are 1.8x faster than Beanie.
+  about 5-7% more than raw PyMongo and is 3.7x faster than Beanie; writes (with full validation) are 2.5x
+  faster than Beanie, as each model compiles its constructor and checks to straight-line code.
   `get(pk)` calls in the same event loop tick share one query: 1000 concurrent gets over 50 ids take 14 ms
   instead of 121 ms. Numbers from `benchmarks/` on a local MongoDB 8.0; CI runs them on every change.
 - Python 3.12+, PyMongo 4.13+.

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, dataclass_transform
 
 from . import fields as fields_module
 from .codec import encode
+from .compiled import CheckFn, InitFn, compile_check, compile_init
 from .containers import ModelList
 from .descriptors import Guarded, PlainField, guard, is_plain
 from .errors import ValidationError
@@ -99,6 +100,9 @@ class Model(metaclass=ModelMeta):
     __bsonix_checkers__: ClassVar[dict[str, Checker]]
     # Per field, resolved once: attribute, stored key, has a default, checker, validators.
     __bsonix_plan__: ClassVar[tuple[tuple[str, str, bool, Checker, tuple[Callable[[Any], Any], ...]], ...]]
+    # Generated per model (see `compiled`): the constructor's field handling and the full check.
+    __bsonix_init__: ClassVar[InitFn]
+    __bsonix_fastcheck__: ClassVar[CheckFn]
     __bsonix_validators__: ClassVar[dict[str, list[Callable[[Any], Any]]]]
     __bsonix_hooks__: ClassVar[dict[str, list[Callable[..., Any]]]]
     # `Meta.version`: 0 for unversioned models, which store no version at all.
@@ -121,18 +125,7 @@ class Model(metaclass=ModelMeta):
         cls = type(self)
         if not cls.__dict__.get("__bsonix_resolved__", False):
             cls.__bsonix_resolve__()
-        fields = cls.__bsonix_fields__
-        data: dict[str, Any] = {}
-        for attr, f in fields.items():
-            value = values.get(attr, MISSING)
-            if value is not MISSING:
-                data[f.key] = encode(value)
-            elif f.info.has_default:
-                data[f.key] = encode(f.info.make_default())
-            else:
-                raise TypeError(f"{cls.__name__}() missing field {attr!r}")
-        if len(values) > len(data) or any(attr not in fields for attr in values):
-            raise TypeError(f"{cls.__name__}() got unknown fields {sorted(set(values) - set(fields))}")
+        data = cls.__bsonix_init__(values)
         if cls.__bsonix_version__:
             data[VERSION_KEY] = cls.__bsonix_version__
         _set_data(self, data)
@@ -232,8 +225,11 @@ class Model(metaclass=ModelMeta):
         """Check `data` in place (normalizing values) and return it."""
         if not cls.__dict__.get("__bsonix_resolved__", False):
             cls.__bsonix_resolve__()
+        if only is None:
+            cls.__bsonix_fastcheck__(data, prefix, errors)
+            return data
         for attr, key, has_default, checker, validators in cls.__bsonix_plan__:
-            if only is not None and key not in only:
+            if key not in only:
                 continue
             path = f"{prefix}{attr}" if prefix else attr
             if key not in data:
@@ -274,8 +270,9 @@ class Model(metaclass=ModelMeta):
             return
         hints = typing.get_type_hints(cls, include_extras=True)
         checkers: dict[str, Checker] = {}
+        value_types: dict[str, object] = {}
         for attr, f in cls.__bsonix_fields__.items():
-            value_type = _field_value_type(hints[attr])
+            value_type = value_types[attr] = _field_value_type(hints[attr])
             checkers[attr] = compile_checker(value_type)
             f.wrap = _wrapper(value_type)
             # Read straight from the instance dict from now on (see `descriptors`); the stored key must match the
@@ -288,6 +285,8 @@ class Model(metaclass=ModelMeta):
             (attr, f.key, f.info.has_default, checkers[attr], tuple(cls.__bsonix_validators__.get(attr, ())))
             for attr, f in cls.__bsonix_fields__.items()
         )
+        cls.__bsonix_init__ = compile_init(cls, value_types)
+        cls.__bsonix_fastcheck__ = compile_check(cls, value_types)
         cls.__bsonix_hooks__ = _collect(cls, _HOOK_ATTR)
         cls.__bsonix_steps__ = collect_steps(cls, cls.__bsonix_version__)
         cls.__bsonix_resolved__ = True

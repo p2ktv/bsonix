@@ -8,12 +8,12 @@ from typing import Any, cast
 from bson import ObjectId
 
 # Stored as they are; checked first because nearly every value is one of these.
-_PLAIN: frozenset[type] = frozenset({str, int, float, bool, type(None), datetime.datetime, ObjectId, bytes})
+PLAIN: frozenset[type] = frozenset({str, int, float, bool, type(None), datetime.datetime, ObjectId, bytes})
 
 
 def encode(value: object) -> Any:  # noqa: ANN401
     """Return `value` as the driver stores it: models become their documents, enums their values."""
-    if value.__class__ in _PLAIN:
+    if value.__class__ in PLAIN:
         return value
     raw = getattr(value, "_data", None)
     if raw is not None and hasattr(type(value), "__bsonix_fields__"):
