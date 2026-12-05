@@ -131,6 +131,10 @@ class Expr[T, M: "Model"]:
     def set(self, value: T) -> Update[M]:
         return Update("$set", self.key, value, self.target)
 
+    def set_on_insert(self, value: T) -> Update[M]:
+        """Set the field only when an upsert inserts the document."""
+        return Update("$setOnInsert", self.key, value, self.target)
+
     def unset(self) -> Update[M]:
         """Remove the field; reads return its default afterwards. Fields without a default can't be unset."""
         return Update("$unset", self.key, None, self.target)
@@ -146,8 +150,10 @@ class Expr[T, M: "Model"]:
         """Set the field to `value` if that is larger than the stored one."""
         return Update("$max", self.key, value, self.target)
 
-    def push[I](self: Expr[list[I], M], *items: I) -> Update[M]:
-        return Update("$push", self.key, items, self.target)
+    def push[I](self: Expr[list[I], M], *items: I, keep_last: int | None = None) -> Update[M]:
+        """Append the items; `keep_last=n` then trims the list to its last n items (`$slice: -n`)."""
+        options = None if keep_last is None else {"$slice": -keep_last}
+        return Update("$push", self.key, items, self.target, options)
 
     def add_to_set[I](self: Expr[list[I], M], *items: I) -> Update[M]:
         """Append the items that the list doesn't hold yet."""
@@ -156,6 +162,10 @@ class Expr[T, M: "Model"]:
     def pull[I](self: Expr[list[I], M], *items: I) -> Update[M]:
         """Remove every occurrence of the items."""
         return Update("$pull", self.key, items, self.target)
+
+    def pull_where[E: Model](self: Expr[list[E], M], *filters: Filter[E]) -> Update[M]:
+        """Remove every item that matches the filters: `Warn.reasons.pull_where(Reason.mod == 1)`."""
+        return Update("$pullWhere", self.key, compile_filters(filters), self.target)
 
     # Embedded documents.
 

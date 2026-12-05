@@ -143,3 +143,24 @@ async def test_sync_indexes_without_recreating(db: AsyncDatabase[dict[str, Any]]
     info = await db.warns.index_information()
     assert "expireAfterSeconds" not in info["last_1"]
     assert "guild_1_user_1" in info
+
+
+async def test_collection_ops(db: AsyncDatabase[dict[str, Any]]) -> None:
+    assert sorted(await Warn.distinct(Warn.guild)) == [1, 2]
+    assert sorted(await Warn.distinct(Warn.user, Warn.guild == 2)) == [3, 4]
+    assert await Warn.delete_one(Warn.user == 4)
+    assert not await Warn.delete_one(Warn.user == 4)
+    gone = await Warn.find_one_and_delete(Warn.user == 3)
+    assert gone is not None and gone.user == 3
+    replacement = Warn(guild=9, user=1, warns=7)
+    assert await Warn.replace_one(Warn.user == 1, replacement)
+    stored = await Warn.find_one(Warn.user == 1)
+    assert stored is not None and (stored.guild, stored.warns) == (9, 7)
+    assert await Warn.replace_one(Warn.user == 99, Warn(guild=9, user=99), upsert=True)
+    await Warn.update_one(Warn.user == 50, Warn.guild.set(5), Warn.warns.set_on_insert(3), upsert=True)
+    await Warn.update_one(Warn.user == 50, Warn.guild.set(6), Warn.warns.set_on_insert(9), upsert=True)
+    fresh = await Warn.find_one(Warn.user == 50)
+    assert fresh is not None and (fresh.guild, fresh.warns) == (6, 3)
+    await Warn.update_one(Warn.user == 2, Warn.reasons.pull_where(Reason.mod == 7))
+    two = await Warn.find_one(Warn.user == 2)
+    assert two is not None and [r.mod for r in two.reasons] == [8]

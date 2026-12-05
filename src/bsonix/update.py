@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast, final
 
 from .codec import encode
@@ -10,20 +10,37 @@ if TYPE_CHECKING:
     from .expr import Query
     from .model import Model
 
-type UpdateOp = Literal["$set", "$unset", "$inc", "$min", "$max", "$push", "$addToSet", "$pull"]
+type UpdateOp = Literal[
+    "$set", "$setOnInsert", "$unset", "$inc", "$min", "$max", "$push", "$addToSet", "$pull", "$pullWhere", "raw"
+]
 
 
 @final
 class Update[M: "Model"]:
     """One change for `update_one`, `update_many` and `Document.update`, as `Model.field.inc(1)` builds it."""
 
-    __slots__ = ("key", "op", "target", "value")
+    __slots__ = ("key", "op", "options", "target", "value")
 
-    def __init__(self, op: UpdateOp, key: str, value: object, target: tuple[type[Model], str] | None) -> None:
+    def __init__(
+        self,
+        op: UpdateOp,
+        key: str,
+        value: object,
+        target: tuple[type[Model], str] | None,
+        options: Mapping[str, object] | None = None,
+    ) -> None:
         self.op: UpdateOp = op
         self.key = key
         self.value = value
         self.target = target
+        # Modifiers next to `$each` (`$slice`) for `push`.
+        self.options = options
+
+    @staticmethod
+    def raw(document: Mapping[str, Mapping[str, Any]]) -> Update[Any]:
+        """A hand-written update document (`{"$set": {"a.b": 1}}`), sent unchecked; the escape hatch for dynamic
+        paths and operators bsonix doesn't model. It may be combined with other updates of other paths."""
+        return Update("raw", "", {op: dict(fields) for op, fields in document.items()}, None)
 
     def __repr__(self) -> str:
         return f"Update({self.op!r}, {self.key!r}, {self.value!r})"
@@ -39,6 +56,13 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
     out: dict[str, dict[str, object]] = {}
     errors: list[tuple[str, str]] = []
     for update in updates:
+        if update.op == "raw":
+            for raw_op, fields in cast("dict[str, dict[str, object]]", update.value).items():
+                for key, raw_value in fields.items():
+                    if any(_overlaps(key, taken) for done in out.values() for taken in done):
+                        raise ValueError(f"{model.__name__}.{key} is changed twice in one update")
+                    out.setdefault(raw_op, {})[key] = raw_value
+            continue
         if update.target is None:
             raise ValueError(f"{update.key} can't be updated: build updates from model fields")
         owner, attr = update.target
@@ -47,8 +71,10 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
             raise ValueError(f"{model.__name__}.{update.key} is changed twice in one update")
         owner.__bsonix_resolve__()
         value = _value(owner, attr, update, update.key, errors)
-        op: str = update.op
-        if op == "$set" and value is None and owner.__bsonix_fields__[attr].info.omit_none:
+        op: str = "$pull" if update.op == "$pullWhere" else update.op
+        if value is None and op in ("$set", "$setOnInsert") and owner.__bsonix_fields__[attr].info.omit_none:
+            if op == "$setOnInsert":
+                continue
             op, value = "$unset", ""
         out.setdefault(op, {})[update.key] = value
     if errors:
@@ -64,7 +90,7 @@ def _overlaps(a: str, b: str) -> bool:
 
 def _value(model: type[Model], attr: str, update: Update[Any], path: str, errors: list[tuple[str, str]]) -> object:
     match update.op:
-        case "$set" | "$min" | "$max":
+        case "$set" | "$setOnInsert" | "$min" | "$max":
             return model.__bsonix_check_field__(attr, update.value, path, errors)
         case "$unset":
             if not model.__bsonix_fields__[attr].info.has_default:
@@ -76,9 +102,13 @@ def _value(model: type[Model], attr: str, update: Update[Any], path: str, errors
             return update.value
         case "$push" | "$addToSet":
             items = model.__bsonix_checkers__[attr](list(_items(update)), path, errors)
-            return {"$each": items}
+            return {"$each": items, **(update.options or {})}
         case "$pull":
             return {"$in": [encode(item) for item in _items(update)]}
+        case "$pullWhere":
+            return update.value
+        case "raw":
+            return None
 
 
 def _items(update: Update[Any]) -> tuple[object, ...]:
