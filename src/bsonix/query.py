@@ -62,8 +62,9 @@ class FindQuery[D: "Document"]:
     async def raw[R: Mapping[str, Any]](self, shape: type[R]) -> list[R]: ...
     async def raw(self, shape: object = None) -> list[Any]:
         """The documents as stored, without building models: the fastest read. `shape` only types the result,
-        typically the TypedDict that `bsonix raw` generated (`WarnRaw`); nothing is checked."""
-        return cast("list[Any]", await self._cursor().to_list())
+        typically the TypedDict that `bsonix raw` generated (`WarnRaw`); nothing is checked. `_id` is left out,
+        as the generated shapes have none, so the documents are JSON safe as long as their fields are."""
+        return cast("list[Any]", await self._cursor(raw=True).to_list())
 
     async def first(self) -> D | None:
         self._limit = 1
@@ -86,10 +87,13 @@ class FindQuery[D: "Document"]:
         async for raw in self._cursor():
             yield build(raw)
 
-    def _cursor(self) -> Any:  # noqa: ANN401
+    def _cursor(self, *, raw: bool = False) -> Any:  # noqa: ANN401
+        projection: dict[str, int] | None = dict.fromkeys(self._selected, 1) if self._selected is not None else None
+        if raw:
+            projection = {**(projection or {}), "_id": 0}
         return self._model.__bsonix_collection__().find(
             self._query,
-            projection=dict.fromkeys(self._selected, 1) if self._selected is not None else None,
+            projection=projection,
             sort=self._sort or None,
             skip=self._skip,
             limit=self._limit,

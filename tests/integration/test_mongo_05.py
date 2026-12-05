@@ -121,6 +121,9 @@ async def test_raw_reads(db: AsyncDatabase[dict[str, Any]]) -> None:
     docs = await Warn.find(Warn.guild == 1).sort(Warn.user).raw(WarnRaw)
     assert [doc["user"] for doc in docs] == [1, 2]
     assert docs[1].get("reasons", [])[1]["mod"] == 8
+    assert all("_id" not in doc for doc in docs)
+    picked = await Warn.find(Warn.guild == 1).select(Warn.user).raw()
+    assert sorted(doc["user"] for doc in picked) == [1, 2] and all(set(doc) == {"user"} for doc in picked)
 
 
 async def test_omit_none_against_mongodb(db: AsyncDatabase[dict[str, Any]]) -> None:
