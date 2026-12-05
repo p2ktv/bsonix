@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 
 from bson import ObjectId
+from bson.codec_options import CodecOptions
 from pymongo.errors import DuplicateKeyError
 
 
@@ -129,6 +130,7 @@ class FakeCollection:
     events: list[dict[str, Any]] = field(default_factory=list)
     projections: list[dict[str, int]] = field(default_factory=list)
     indexes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    codec_options: CodecOptions[Any] = field(default_factory=lambda: CodecOptions())
     watched: list[tuple[list[dict[str, Any]], dict[str, Any]]] = field(default_factory=list)
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> None:
@@ -148,9 +150,9 @@ class FakeCollection:
         query: dict[str, Any],
         *,
         projection: dict[str, int] | None = None,
-        sort: list[tuple[str, int]] | None,
-        skip: int,
-        limit: int,
+        sort: list[tuple[str, int]] | None = None,
+        skip: int = 0,
+        limit: int = 0,
         session: Any = None,
     ) -> FakeCursor:
         self._record("find", query, sort=sort, skip=skip, limit=limit, session=session)
@@ -251,6 +253,9 @@ class FakeCollection:
     async def watch(self, pipeline: list[dict[str, Any]], *, session: Any = None, **options: Any) -> FakeStream:
         self.watched.append((pipeline, options))
         return FakeStream(self.events)
+
+    def with_options(self, **options: Any) -> FakeCollection:
+        return self
 
     async def create_indexes(self, indexes: list[Any]) -> list[str]:
         self._record("create_indexes", indexes)

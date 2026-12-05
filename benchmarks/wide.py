@@ -128,9 +128,7 @@ async def main() -> tuple[float, float]:
                 "read Beanie": beanie_read,
             }
         )
-        times |= await compare(
-            {"write pymongo": raw_write, "write bsonix": bsonix_write, "write Beanie": beanie_write}
-        )
+        times |= await compare({"write pymongo": raw_write, "write bsonix": bsonix_write, "write Beanie": beanie_write})
     finally:
         await client.drop_database(name)
         await disconnect()

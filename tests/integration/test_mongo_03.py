@@ -179,3 +179,12 @@ async def test_cli_maintains_indexes_migrations_and_versions(
     await client.close()
     assert stored == {"text": "from v0", "tags": [], "_v": 2}
     assert await asyncio.to_thread(cli.main, [*base, "indexes", "tests.nowhere"]) == 2
+
+
+async def test_coalesced_gets_decode_raw_bson(db: AsyncDatabase[dict[str, Any]]) -> None:
+    warns = [await Warn(guild=1, user=user, reasons=[Reason(mod=1, text="a")]).insert() for user in range(3)]
+    loaded = await asyncio.gather(*(Warn.get(w.pk) for w in [*warns, warns[0]]))
+    assert [w.user for w in loaded] == [0, 1, 2, 0]
+    assert loaded[0] is not loaded[3] and loaded[0].to_raw() is not loaded[3].to_raw()
+    assert loaded[0].reasons[0].text == "a"
+    assert isinstance(loaded[0].to_raw(), dict)

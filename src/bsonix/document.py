@@ -15,6 +15,7 @@ from .codec import encode
 from .errors import DocumentNotFound, DuplicateKeyError
 from .expr import Filter, Query, compile_filters
 from .index import Index
+from .loader import Loader
 from .maintenance import IndexDiff, sync_indexes
 from .model import Model, is_coroutine_function
 from .query import FindQuery
@@ -55,8 +56,19 @@ class Document(Model):
 
     @classmethod
     async def get(cls, pk: object) -> Self:
-        """Return the document with this `_id`; raise `DocumentNotFound` if there is none."""
-        raw = await cls.__bsonix_collection__().find_one({"_id": pk}, session=current_session())
+        """Return the document with this `_id`; raise `DocumentNotFound` if there is none.
+
+        Calls in the same event loop tick share one query (`$in` over their ids); each gets its own document.
+        Inside a transaction every call queries on its own, in the transaction.
+        """
+        if current_session() is None and pk.__hash__ is not None:
+            loader: Loader | None = cls.__dict__.get("__bsonix_loader__")
+            if loader is None:
+                loader = Loader(cls)
+                type.__setattr__(cls, "__bsonix_loader__", loader)
+            raw = await loader.load(pk)
+        else:
+            raw = await cls.__bsonix_collection__().find_one({"_id": pk}, session=current_session())
         if raw is None:
             raise DocumentNotFound(f"No {cls.__name__} with _id {pk!r}")
         return cls.from_raw(raw)
