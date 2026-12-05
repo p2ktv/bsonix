@@ -90,6 +90,10 @@ class Field[T]:
             if not self.info.has_default:
                 raise MissingFieldError(f"{type(obj).__name__} has no value for {self.name!r}") from None
             raw = data[self.key] = encode(self.info.make_default())
+            _mark(obj, self.key)
+        if _mutable(raw):
+            # Lists and embedded documents can change in place, unseen by `__set__`: `save()` writes them too.
+            _mark(obj, self.key)
         wrap = self.wrap
         if isinstance(wrap, _Missing):
             type(obj).__bsonix_resolve__()
@@ -97,7 +101,23 @@ class Field[T]:
         return raw if wrap is None or raw is None or isinstance(wrap, _Missing) else wrap(raw)
 
     def __set__(self, obj: Model, value: T) -> None:
-        obj._data[self.key] = encode(value)
+        encoded = encode(value)
+        data = obj._data
+        # Assigning the stored value again (hooks that normalize, say) is no change for `save()`.
+        if self.key in data and data[self.key] == encoded:
+            return
+        data[self.key] = encoded
+        _mark(obj, self.key)
 
     def __repr__(self) -> str:
         return f"Field({self.name!r}, key={self.key!r})"
+
+
+def _mark(obj: Model, key: str) -> None:
+    changed = obj._changed
+    if changed is not None:
+        changed.add(key)
+
+
+def _mutable(raw: object) -> bool:
+    return isinstance(raw, list | dict)

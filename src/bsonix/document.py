@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Self, cast
 
+from pymongo import ReturnDocument
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.errors import DuplicateKeyError as PyMongoDuplicateKeyError
 
 from .client import collection_of
+from .codec import encode
 from .errors import DocumentNotFound, DuplicateKeyError
-from .expr import Filter, compile_filters
+from .expr import Filter, Query, compile_filters
 from .index import Index
 from .model import Model, is_coroutine_function
 from .query import FindQuery
+from .update import Update, compile_updates
 
 
 class Document(Model):
@@ -76,7 +79,57 @@ class Document(Model):
                 await cls.__bsonix_collection__().insert_many([doc._data for doc in docs], ordered=False)
             except PyMongoDuplicateKeyError as exc:
                 raise DuplicateKeyError(str(exc)) from exc
+            for doc in docs:
+                object.__setattr__(doc, "_changed", set[str]())
         return docs
+
+    @classmethod
+    async def update_one(cls, where: Filter[Self], *updates: Update[Self], upsert: bool = False) -> bool:
+        """Apply the updates to the first match; returns whether one matched (or was inserted, with `upsert`).
+
+        An upsert inserts the filter's equality fields, the updates and the defaults of every other field.
+        """
+        query, update = cls._update_parts(where, updates, upsert=upsert)
+        try:
+            result = await cls.__bsonix_collection__().update_one(query, update, upsert=upsert)
+        except PyMongoDuplicateKeyError as exc:
+            raise DuplicateKeyError(str(exc)) from exc
+        return result.matched_count == 1 or result.upserted_id is not None
+
+    @classmethod
+    async def update_many(cls, where: Filter[Self], *updates: Update[Self]) -> int:
+        """Apply the updates to every match and return how many changed. Use `Filter.raw({})` to update all."""
+        query, update = cls._update_parts(where, updates, upsert=False)
+        try:
+            result = await cls.__bsonix_collection__().update_many(query, update)
+        except PyMongoDuplicateKeyError as exc:
+            raise DuplicateKeyError(str(exc)) from exc
+        return result.modified_count
+
+    @classmethod
+    async def find_one_and_update(
+        cls, where: Filter[Self], *updates: Update[Self], upsert: bool = False
+    ) -> Self | None:
+        """Apply the updates to the first match atomically and return it as stored afterwards."""
+        query, update = cls._update_parts(where, updates, upsert=upsert)
+        try:
+            raw = await cls.__bsonix_collection__().find_one_and_update(
+                query, update, upsert=upsert, return_document=ReturnDocument.AFTER
+            )
+        except PyMongoDuplicateKeyError as exc:
+            raise DuplicateKeyError(str(exc)) from exc
+        return None if raw is None else cls.from_raw(raw)
+
+    @classmethod
+    def _update_parts(
+        cls, where: Filter[Self], updates: Iterable[Update[Self]], *, upsert: bool
+    ) -> tuple[Query, Query]:
+        update = compile_updates(cls, updates)
+        if upsert:
+            defaults = _insert_defaults(cls, where.query, update)
+            if defaults:
+                update["$setOnInsert"] = defaults
+        return where.query, update
 
     @classmethod
     async def sync_indexes(cls) -> list[str]:
@@ -101,17 +154,47 @@ class Document(Model):
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         self._data["_id"] = result.inserted_id
+        object.__setattr__(self, "_changed", set[str]())
         return self
 
     async def save(self) -> Self:
-        """Validate and write the whole document: insert it the first time, replace it by `_id` afterwards."""
-        if self.pk is None:
+        """Validate and write the changes.
+
+        A new document is inserted (or upserted by `_id` when it has one). A loaded one writes only the fields that
+        were assigned or read as lists or embedded documents (which can change in place) with `$set`, so concurrent
+        updates to other fields survive. Nothing changed, nothing is written.
+        """
+        if self._changed is None and self.pk is None:
             return await self.insert()
         await self._before_save()
+        changed = self._changed
+        collection = self.__bsonix_collection__()
         try:
-            await self.__bsonix_collection__().replace_one({"_id": self.pk}, self._data, upsert=True)
+            if changed is None:
+                await collection.replace_one({"_id": self.pk}, self._data, upsert=True)
+            elif changed:
+                data = self._data
+                fields = {key: data[key] for key in changed if key in data}
+                result = await collection.update_one({"_id": self.pk}, {"$set": fields})
+                if result.matched_count == 0:
+                    raise DocumentNotFound(f"{type(self).__name__} {self.pk!r} was deleted before save()")
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
+        object.__setattr__(self, "_changed", set[str]())
+        return self
+
+    async def update(self, *updates: Update[Self]) -> Self:
+        """Apply the updates to this document atomically on the server and load the result.
+
+        Like `reload()`, this replaces local changes that weren't saved.
+        """
+        if self.pk is None:
+            raise DocumentNotFound(f"{type(self).__name__} isn't stored yet: insert() it first")
+        fresh = await type(self).find_one_and_update(Filter({"_id": self.pk}), *updates)
+        if fresh is None:
+            raise DocumentNotFound(f"No {type(self).__name__} with _id {self.pk!r}")
+        object.__setattr__(self, "_data", fresh._data)
+        object.__setattr__(self, "_changed", set[str]())
         return self
 
     async def delete(self) -> bool:
@@ -125,6 +208,7 @@ class Document(Model):
         """Replace the local values with the stored ones."""
         fresh = await type(self).get(self.pk)
         object.__setattr__(self, "_data", fresh._data)
+        object.__setattr__(self, "_changed", set[str]())
         return self
 
     async def _before_save(self) -> None:
@@ -135,6 +219,28 @@ class Document(Model):
             else:
                 hook(self)
         self.validate()
+
+
+def _insert_defaults(model: type[Document], query: Query, update: Query) -> dict[str, object]:
+    # What an upsert must add so the inserted document is complete. Keys the filter pins or the update changes
+    # are left out: MongoDB rejects two writes to one path.
+    taken = _equality_keys(query) | {key for fields in update.values() for key in fields}
+    return {
+        f.key: encode(f.info.make_default())
+        for f in model.__bsonix_fields__.values()
+        if f.info.has_default and f.key not in taken
+    }
+
+
+def _equality_keys(query: Query) -> set[str]:
+    keys: set[str] = set()
+    for key, value in query.items():
+        if key == "$and":
+            for part in cast("list[Query]", value):
+                keys |= _equality_keys(part)
+        elif not key.startswith("$"):
+            keys.add(key)
+    return keys
 
 
 def _snake_case(name: str) -> str:

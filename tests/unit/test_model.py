@@ -89,3 +89,14 @@ def test_equality_and_repr() -> None:
     assert Warn(guild=1, user=2) == Warn(guild=1, user=2)
     assert Warn(guild=1, user=2) != Warn(guild=1, user=3)
     assert repr(Config(id="g")) == "Config(id='g', prefix='!')"
+
+
+def test_embedded_lists_change_in_place() -> None:
+    w = Warn(guild=1, user=2)
+    w.reasons.append(Reason(mod=1, text="a"))
+    w.reasons.extend([Reason(mod=2, text="b"), Reason(mod=3, text="c")])
+    del w.reasons[0]
+    w.reasons[0].text = "B"
+    w.reasons.sort(key=lambda r: -r.mod)
+    assert w.to_raw()["reasons"] == [{"mod": 3, "text": "c"}, {"mod": 2, "text": "B"}]
+    assert w.reasons == [Reason(mod=3, text="c"), Reason(mod=2, text="B")]

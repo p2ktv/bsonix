@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, dataclass_transform, get_args, get_origin
 
 from .codec import encode
+from .containers import ModelList
 from .errors import ValidationError
 from .fields import MISSING, Field, FieldInfo, field
 from .validation import Checker, compile_checker
@@ -83,8 +84,9 @@ class ModelMeta(type):
 class Model(metaclass=ModelMeta):
     """Base of documents and embedded documents: a typed view over the stored dict."""
 
-    __slots__ = ("_data",)
+    __slots__ = ("_changed", "_data")
     __bsonix_fields__: ClassVar[dict[str, Field[Any]]]
+    __bsonix_by_key__: ClassVar[dict[str, str]]
     __bsonix_resolved__: ClassVar[bool]
     __bsonix_checkers__: ClassVar[dict[str, Checker]]
     __bsonix_validators__: ClassVar[dict[str, list[Callable[[Any], Any]]]]
@@ -93,6 +95,8 @@ class Model(metaclass=ModelMeta):
     if TYPE_CHECKING:
         # The stored document. Declared with `init=False` so `dataclass_transform` keeps it out of `__init__`.
         _data: dict[str, Any] = field(init=False)
+        # Keys `save()` writes: None writes the whole document (it was never stored), otherwise these with `$set`.
+        _changed: set[str] | None = field(init=False)
 
     def __init__(self, **values: Any) -> None:  # noqa: ANN401
         cls = type(self)
@@ -108,6 +112,7 @@ class Model(metaclass=ModelMeta):
         if values:
             raise TypeError(f"{cls.__name__}() got unknown fields {sorted(values)}")
         object.__setattr__(self, "_data", data)
+        object.__setattr__(self, "_changed", None)
         self.validate()
 
     @classmethod
@@ -115,6 +120,7 @@ class Model(metaclass=ModelMeta):
         """Wrap a stored document without copying or validating it; this is how reads build models."""
         obj = object.__new__(cls)
         object.__setattr__(obj, "_data", raw)
+        object.__setattr__(obj, "_changed", set[str]())
         return obj
 
     def to_raw(self) -> dict[str, Any]:
@@ -149,16 +155,22 @@ class Model(metaclass=ModelMeta):
                 if not f.info.has_default:
                     errors.append((path, "field required"))
                 continue
-            before = len(errors)
-            value = cls.__bsonix_checkers__[attr](data[f.key], path, errors)
-            if len(errors) == before:
-                for check in cls.__bsonix_validators__.get(attr, []):
-                    try:
-                        value = encode(check(value))
-                    except ValueError as exc:
-                        errors.append((path, str(exc)))
-            out[f.key] = value
+            out[f.key] = cls.__bsonix_check_field__(attr, data[f.key], path, errors)
         return {**data, **out}
+
+    @classmethod
+    def __bsonix_check_field__(cls, attr: str, value: object, path: str, errors: list[tuple[str, str]]) -> object:
+        """Check one field value (type, constraints, then validators) and return it as it is stored."""
+        cls.__bsonix_resolve__()
+        before = len(errors)
+        value = cls.__bsonix_checkers__[attr](value, path, errors)
+        if len(errors) == before:
+            for check in cls.__bsonix_validators__.get(attr, []):
+                try:
+                    value = encode(check(value))
+                except ValueError as exc:
+                    errors.append((path, str(exc)))
+        return value
 
     @classmethod
     def __bsonix_resolve__(cls) -> None:
@@ -172,6 +184,7 @@ class Model(metaclass=ModelMeta):
             checkers[attr] = compile_checker(value_type)
             f.wrap = _wrapper(value_type)
         cls.__bsonix_checkers__ = checkers
+        cls.__bsonix_by_key__ = {f.key: attr for attr, f in cls.__bsonix_fields__.items()}
         cls.__bsonix_validators__ = _collect(cls, _VALIDATOR_ATTR)
         cls.__bsonix_hooks__ = _collect(cls, _HOOK_ATTR)
         cls.__bsonix_resolved__ = True
@@ -202,7 +215,7 @@ def _wrapper(value_type: object) -> Callable[[Any], Any] | None:
             return models[0].from_raw
     if origin is list and args and isinstance(args[0], type) and issubclass(args[0], Model):
         item = args[0].from_raw
-        return lambda raw: [item(entry) for entry in raw]
+        return lambda raw: ModelList(raw, item)
     return None
 
 

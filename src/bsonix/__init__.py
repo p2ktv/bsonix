@@ -45,5 +45,6 @@ from .model import (
     validator as validator,
 )
 from .query import FindQuery as FindQuery
+from .update import Update as Update
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.2.0.dev0"

@@ -7,7 +7,7 @@ import pytest
 
 from bsonix import DocumentNotFound, DuplicateKeyError, Filter, NotConnectedError, ValidationError, bind, disconnect
 from tests.fakes import FakeCollection, FakeDatabase
-from tests.models import Config, Warn
+from tests.models import Config, Reason, Warn
 
 
 @pytest.fixture
@@ -52,13 +52,57 @@ async def test_find_one_get_count(db: FakeDatabase) -> None:
         await Warn.get("missing")
 
 
-async def test_save_replaces_by_pk(db: FakeDatabase) -> None:
+async def test_save_writes_only_changed_fields(db: FakeDatabase) -> None:
     w = await Warn(guild=1, user=2).insert()
     w.warns = 4
     await w.save()
-    assert _warns(db).calls[-1][0] == "replace_one"
+    assert _warns(db).calls[-1] == (
+        "update_one",
+        ({"_id": w.pk}, {"$set": {"warns": 4, "saved": 2}}),
+        {"upsert": False},
+    )
     assert (await Warn.get(w.pk)).warns == 4
-    assert w.saved == 2
+
+
+async def test_save_keeps_concurrent_changes_to_other_fields(db: FakeDatabase) -> None:
+    w = await Warn(guild=1, user=2).insert()
+    other = await Warn.get(w.pk)
+    other.state = "closed"
+    await other.save()
+    w.warns = 9
+    await w.save()
+    stored = await Warn.get(w.pk)
+    assert (stored.state, stored.warns) == ("closed", 9)
+
+
+async def test_save_writes_lists_changed_in_place(db: FakeDatabase) -> None:
+    w = await Warn(guild=1, user=2).insert()
+    loaded = await Warn.get(w.pk)
+    loaded.reasons.append(Reason(mod=1, text="spam"))
+    await loaded.save()
+    assert [r.text for r in (await Warn.get(w.pk)).reasons] == ["spam"]
+
+
+async def test_save_without_changes_only_runs_hooks(db: FakeDatabase) -> None:
+    await Config(id="g").insert()
+    loaded = await Config.get("g")
+    calls = len(db["config"].calls)
+    await loaded.save()
+    assert len(db["config"].calls) == calls
+
+
+async def test_save_of_a_new_document_with_an_id_upserts(db: FakeDatabase) -> None:
+    await Config(id="g", prefix="?").save()
+    assert db["config"].calls[-1][0] == "replace_one"
+    assert (await Config.get("g")).prefix == "?"
+
+
+async def test_save_after_delete_raises(db: FakeDatabase) -> None:
+    w = await Warn(guild=1, user=2).insert()
+    await Warn.delete_many(Warn.guild == 1)
+    w.warns = 1
+    with pytest.raises(DocumentNotFound):
+        await w.save()
 
 
 async def test_save_validates(db: FakeDatabase) -> None:

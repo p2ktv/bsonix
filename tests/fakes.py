@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import itertools
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -49,10 +50,42 @@ def matches(doc: dict[str, Any], query: dict[str, Any]) -> bool:
     return True
 
 
+def apply_update(doc: dict[str, Any], update: dict[str, Any], *, inserted: bool) -> bool:
+    """Apply an update document in place; returns whether it changed anything."""
+    before = copy.deepcopy(doc)
+    for op, fields in update.items():
+        for key, value in cast("dict[str, Any]", fields).items():
+            current: Any = doc.get(key)
+            if op == "$set" or (op == "$setOnInsert" and inserted):
+                doc[key] = value
+            elif op == "$unset":
+                doc.pop(key, None)
+            elif op == "$inc":
+                doc[key] = (current or 0) + value
+            elif op == "$min":
+                doc[key] = value if current is None or value < current else current
+            elif op == "$max":
+                doc[key] = value if current is None or value > current else current
+            elif op == "$push":
+                doc[key] = [*(current or []), *value["$each"]]
+            elif op == "$addToSet":
+                items: list[Any] = list(current or [])
+                items.extend(item for item in cast("list[Any]", value["$each"]) if item not in items)
+                doc[key] = items
+            elif op == "$pull":
+                doc[key] = [item for item in cast("list[Any]", current or []) if item not in value["$in"]]
+            elif op != "$setOnInsert":
+                raise NotImplementedError(op)
+    return doc != before
+
+
 @dataclass
 class Result:
     inserted_id: Any = None
     deleted_count: int = 0
+    matched_count: int = 0
+    modified_count: int = 0
+    upserted_id: Any = None
 
 
 class FakeCursor:
@@ -121,6 +154,41 @@ class FakeCollection:
         self.docs = [d for d in self.docs if not matches(d, query)]
         self.docs.append(doc)
         return Result()
+
+    def _upsert(self, query: dict[str, Any], update: dict[str, Any]) -> dict[str, Any]:
+        doc: dict[str, Any] = {key: value for key, value in query.items() if not key.startswith("$")}
+        for part in query.get("$and", []):
+            doc.update({key: value for key, value in part.items() if not key.startswith("$")})
+        apply_update(doc, update, inserted=True)
+        self._check_unique(doc)
+        doc.setdefault("_id", ObjectId())
+        self.docs.append(doc)
+        return doc
+
+    async def update_one(self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool = False) -> Result:
+        self._record("update_one", query, update, upsert=upsert)
+        for doc in self.docs:
+            if matches(doc, query):
+                return Result(matched_count=1, modified_count=int(apply_update(doc, update, inserted=False)))
+        if upsert:
+            return Result(upserted_id=self._upsert(query, update)["_id"])
+        return Result()
+
+    async def update_many(self, query: dict[str, Any], update: dict[str, Any]) -> Result:
+        self._record("update_many", query, update)
+        found = [doc for doc in self.docs if matches(doc, query)]
+        modified = sum(apply_update(doc, update, inserted=False) for doc in found)
+        return Result(matched_count=len(found), modified_count=modified)
+
+    async def find_one_and_update(
+        self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool, return_document: Any
+    ) -> dict[str, Any] | None:
+        self._record("find_one_and_update", query, update, upsert=upsert)
+        for doc in self.docs:
+            if matches(doc, query):
+                apply_update(doc, update, inserted=False)
+                return copy.deepcopy(doc)
+        return copy.deepcopy(self._upsert(query, update)) if upsert else None
 
     async def delete_one(self, query: dict[str, Any]) -> Result:
         self._record("delete_one", query)

@@ -8,10 +8,12 @@ Typed async ODM on `pymongo.AsyncMongoClient`. Python 3.12+, MIT. The first user
 - `fields.py`: `Field[T]` descriptor (class access: `Expr`, instance access: the stored value), `field()`.
 - `expr.py`: `Expr`, `Filter`, `Sort`. `query.py`: `FindQuery`. `document.py`: `Document` CRUD. `client.py`: `connect`, `bind`, registry.
 - `validation.py`: checkers compiled once per field. `codec.py`: `encode` for writes and query values.
+- `update.py`: `Update` and `compile_updates` (checks values against the fields). `containers.py`: `ModelList`, the write-through list a `list[EmbeddedDocument]` field returns.
 
 ## Rules
 
 - Models keep the stored dict (`_data`) as is: reads never copy or validate, writes validate.
+- `_changed` is None for a document never stored (`save()` writes it whole) and a set of keys otherwise (`save()` sends `$set` for them). `Field.__set__` adds the key; `Field.__get__` adds it too when the value is a list or dict, which can change in place. Everything that loads or stores a document resets it.
 - Every public type must survive Pyright strict and mypy strict. `tests/typing/check_api.py` pins inferred types and expected errors; each checker reads only its own ignore comments, so an expected error that disappears fails CI.
 - `field()` must keep `init` in its signature: `dataclass_transform` needs it to exclude `_data`. The DB key is `key=`, never `alias=` (that one renames the constructor parameter).
 - Models get `__slots__ = ()` from the metaclass, so a typo in an attribute name raises at runtime and in the type checker.

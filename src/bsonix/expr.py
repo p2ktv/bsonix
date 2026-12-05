@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast, final
 
 from .codec import encode
+from .update import Update
 
 if TYPE_CHECKING:
     from .model import Model
@@ -122,6 +123,37 @@ class Expr[T, M: "Model"]:
     def startswith(self, prefix: str) -> Filter[M]:
         """A prefix match; uses an index on the field."""
         return Filter({self.key: {"$regex": f"^{re.escape(prefix)}"}})
+
+    # Updates. `inc` takes number fields only and `push` and friends list fields only, checked by the type checker.
+
+    def set(self, value: T) -> Update[M]:
+        return Update("$set", self.key, value)
+
+    def unset(self) -> Update[M]:
+        """Remove the field; reads return its default afterwards. Fields without a default can't be unset."""
+        return Update("$unset", self.key, None)
+
+    def inc[N: (int, float)](self: Expr[N, M], amount: N) -> Update[M]:
+        return Update("$inc", self.key, amount)
+
+    def min(self, value: T) -> Update[M]:
+        """Set the field to `value` if that is smaller than the stored one."""
+        return Update("$min", self.key, value)
+
+    def max(self, value: T) -> Update[M]:
+        """Set the field to `value` if that is larger than the stored one."""
+        return Update("$max", self.key, value)
+
+    def push[I](self: Expr[list[I], M], *items: I) -> Update[M]:
+        return Update("$push", self.key, items)
+
+    def add_to_set[I](self: Expr[list[I], M], *items: I) -> Update[M]:
+        """Append the items that the list doesn't hold yet."""
+        return Update("$addToSet", self.key, items)
+
+    def pull[I](self: Expr[list[I], M], *items: I) -> Update[M]:
+        """Remove every occurrence of the items."""
+        return Update("$pull", self.key, items)
 
     def _op(self, op: str, value: object) -> Filter[M]:
         encoded = encode(value)

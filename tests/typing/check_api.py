@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import assert_type
 
-from bsonix import Expr, Filter, FindQuery, Sort
+from bsonix import Expr, Filter, FindQuery, Sort, Update
 from tests.models import Config, Reason, Warn
 
 
@@ -23,6 +23,11 @@ async def check() -> None:
     assert_type(await Warn.get(1), Warn)
     assert_type(await w.insert(), Warn)
     assert_type(await Config(id="g").save(), Config)
+    assert_type(Warn.warns.inc(1), Update[Warn])
+    assert_type(Warn.reasons.push(Reason(mod=1, text="x")), Update[Warn])
+    assert_type(await Warn.update_many(Warn.guild == 1, Warn.warns.inc(1), Warn.state.set("closed")), int)
+    assert_type(await Warn.find_one_and_update(Warn.guild == 1, Warn.last.max(None)), Warn | None)
+    assert_type(await w.update(Warn.reasons.pull(Reason(mod=1, text="x"))), Warn)
 
     w.warns = 3
     w.warns = "3"  # type: ignore[assignment]  # pyright: ignore[reportAttributeAccessIssue]
@@ -31,3 +36,8 @@ async def check() -> None:
     await Warn.find(Config.id == "g").to_list()  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     await Warn.find(Warn.guild == "1").to_list()  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.user.in_(["a"])  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
+    Warn.state.inc(1)  # type: ignore[arg-type]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    Warn.warns.set("3")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.reasons.push(1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.guild.push(1)  # type: ignore[misc, arg-type]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
+    await Warn.update_many(Warn.guild == 1, Config.prefix.set("x"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

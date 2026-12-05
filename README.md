@@ -21,16 +21,29 @@ await connect("mongodb://localhost:27017", database="app", models=[Warn], create
 
 await Warn(guild=1, user=2).insert()
 top = await Warn.find(Warn.guild == 1, Warn.warns >= 3).sort(-Warn.warns).limit(10).to_list()
+
+# Atomic updates, checked against the field types: `inc` only on numbers, `push` only on lists.
+await Warn.update_one((Warn.guild == 1) & (Warn.user == 2), Warn.warns.inc(1), upsert=True)
+
+# `save()` writes only what changed, with `$set`.
+warn = await Warn.get(pk)
+warn.warns = 0
+await warn.save()
 ```
 
 - `Warn.guild` is a query expression, `warn.guild` an `int`. Type checkers (Pyright, mypy) check the constructor,
   every filter and every assignment without a plugin: `Warn.find(Warn.guild == "1")` is a type error.
 - Reads wrap the stored document without copying or validating it. Writes validate types, `Annotated` constraints
   (`Ge`, `Le`, `Len`, `Regex`, ...) and `@validator` methods, and report every problem at once.
+- Update operators (`set`, `unset`, `inc`, `min`, `max`, `push`, `add_to_set`, `pull`) for `update_one`,
+  `update_many`, `find_one_and_update` and `doc.update(...)`. Upserts fill in the defaults of the fields they
+  don't set.
+- `save()` tracks changes: a loaded document writes only the fields that were assigned, or read as lists or
+  embedded documents (which can change in place), so concurrent updates to other fields survive.
 - Embedded documents (`EmbeddedDocument`), enums, literals, unions, lists and dicts.
 - Python 3.12+, PyMongo 4.13+.
 
-Status: pre-alpha (0.1). The roadmap: update operators and dirty tracking (0.2), transactions, change streams and
+Status: pre-alpha (0.2). The roadmap: transactions, change streams and
 migrations (0.3), compiled codecs and request coalescing (0.4), JSON Schema export (0.5), stable API (1.0).
 
 ## Development

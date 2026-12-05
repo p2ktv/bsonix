@@ -53,3 +53,34 @@ async def test_unique_index(database: str) -> None:
 async def test_alias_primary_key(database: str) -> None:
     await Config(id="g1").insert()
     assert (await Config.get("g1")).prefix == "!"
+
+
+async def test_update_operators(database: str) -> None:
+    w = await Warn(guild=1, user=2).insert()
+    await w.update(
+        Warn.warns.inc(2),
+        Warn.reasons.push(Reason(mod=1, text="a"), Reason(mod=2, text="b")),
+        Warn.state.set("closed"),
+    )
+    assert (w.warns, [r.mod for r in w.reasons], w.state) == (2, [1, 2], "closed")
+    await w.update(Warn.reasons.pull(Reason(mod=1, text="a")), Warn.top.unset())
+    assert [r.mod for r in w.reasons] == [2]
+    assert await Warn.update_many(Warn.guild == 1, Warn.warns.inc(1)) == 1
+
+
+async def test_upsert_creates_a_complete_document(database: str) -> None:
+    assert await Warn.update_one((Warn.guild == 5) & (Warn.user == 6), Warn.warns.inc(1), upsert=True)
+    stored = await Warn.find_one(Warn.guild == 5)
+    assert stored is not None
+    assert (stored.user, stored.warns, stored.state, stored.reasons) == (6, 1, "open", [])
+    stored.validate()
+
+
+async def test_save_keeps_concurrent_updates(database: str) -> None:
+    w = await Warn(guild=1, user=2).insert()
+    await Warn.update_one(Warn.user == 2, Warn.state.set("closed"))
+    w.warns = 7
+    w.reasons.append(Reason(mod=1, text="a"))
+    await w.save()
+    stored = await Warn.get(w.pk)
+    assert (stored.state, stored.warns, len(stored.reasons)) == ("closed", 7, 1)
