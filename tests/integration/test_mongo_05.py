@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 import os
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, ClassVar
 from uuid import uuid4
 
 import pytest
@@ -17,6 +17,7 @@ from bsonix import (
     Count,
     EmbeddedDocument,
     Field,
+    Filter,
     Max,
     Push,
     Sum,
@@ -164,3 +165,23 @@ async def test_collection_ops(db: AsyncDatabase[dict[str, Any]]) -> None:
     await Warn.update_one(Warn.user == 2, Warn.reasons.pull_where(Reason.mod == 7))
     two = await Warn.find_one(Warn.user == 2)
     assert two is not None and [r.mod for r in two.reasons] == [8]
+
+
+async def test_partial_unique_index(db: AsyncDatabase[dict[str, Any]]) -> None:
+    from bsonix import Document, DuplicateKeyError, Index
+
+    class Window(Document, collection="windows"):
+        guild: Field[int]
+        open: Field[bool] = field(default=True)
+
+        class Meta:
+            indexes: ClassVar[list[Index]] = [Index("guild", unique=True, partial=Filter.raw({"open": True}))]
+
+    bind(db, [Window])
+    assert not (await Window.sync_indexes()).clean
+    assert (await Window.sync_indexes(dry_run=True)).clean
+    await Window(guild=1, open=False).insert()
+    await Window(guild=1, open=False).insert()
+    await Window(guild=1).insert()
+    with pytest.raises(DuplicateKeyError):
+        await Window(guild=1).insert()

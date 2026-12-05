@@ -42,12 +42,19 @@ def index_name(index: Index) -> str:
 
 def _signature(index: Index) -> tuple[object, ...]:
     ttl = int(index.ttl.total_seconds()) if index.ttl is not None else None
-    return (index.keys, index.unique, index.sparse, ttl)
+    return (index.keys, index.unique, index.sparse, ttl, index.partial)
 
 
 def _stored_signature(info: dict[str, Any]) -> tuple[object, ...]:
     keys = tuple((str(key), int(direction)) for key, direction in info["key"])
-    return (keys, bool(info.get("unique")), bool(info.get("sparse")), info.get("expireAfterSeconds"))
+    partial = info.get("partialFilterExpression")
+    return (
+        keys,
+        bool(info.get("unique")),
+        bool(info.get("sparse")),
+        info.get("expireAfterSeconds"),
+        None if partial is None else dict(partial),
+    )
 
 
 async def index_diff(model: type[Document]) -> IndexDiff:

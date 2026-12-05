@@ -6,7 +6,7 @@ from typing import Any
 
 from pymongo import ASCENDING, DESCENDING, IndexModel
 
-from .expr import Expr, Sort
+from .expr import Expr, Filter, Sort
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -18,6 +18,8 @@ class Index:
     sparse: bool
     ttl: datetime.timedelta | None
     name: str | None
+    # Only documents matching this query are indexed (`partialFilterExpression`), e.g. one open item per guild.
+    partial: dict[str, Any] | None
 
     def __init__(
         self,
@@ -26,6 +28,7 @@ class Index:
         sparse: bool = False,
         ttl: datetime.timedelta | None = None,
         name: str | None = None,
+        partial: Filter[Any] | None = None,
     ) -> None:
         if not keys:
             raise ValueError("An index needs at least one key")
@@ -36,6 +39,7 @@ class Index:
         object.__setattr__(self, "sparse", sparse)
         object.__setattr__(self, "ttl", ttl)
         object.__setattr__(self, "name", name)
+        object.__setattr__(self, "partial", None if partial is None else partial.query)
 
     def to_model(self) -> IndexModel:
         options: dict[str, Any] = {"unique": self.unique, "sparse": self.sparse}
@@ -43,6 +47,8 @@ class Index:
             options["expireAfterSeconds"] = int(self.ttl.total_seconds())
         if self.name is not None:
             options["name"] = self.name
+        if self.partial is not None:
+            options["partialFilterExpression"] = self.partial
         return IndexModel(list(self.keys), **options)
 
 
