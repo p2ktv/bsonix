@@ -47,7 +47,7 @@ def _fast_test(tp: object) -> str | None:
 def _plain_item(tp: object) -> object | None:
     """The item type of `list[int]`, `list[str]` and the like; None for anything else."""
     if get_origin(tp) is list:
-        args = get_args(tp)
+        args: tuple[object, ...] = get_args(tp)
         if len(args) == 1 and args[0] in _INLINE:
             return args[0]
     return None
