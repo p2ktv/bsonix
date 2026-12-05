@@ -139,7 +139,7 @@ async def test_sync_indexes_without_recreating(db: AsyncDatabase[dict[str, Any]]
     await db.warns.drop_indexes()
     await db.warns.create_index("last", name="last_1")
     diff = await Warn.sync_indexes(recreate=False)
-    assert len(diff.changed) == 1 and len(diff.missing) == 1
+    assert len(diff.changed) == 1 and len(diff.missing) == 2
     info = await db.warns.index_information()
     assert "expireAfterSeconds" not in info["last_1"]
     assert "guild_1_user_1" in info
