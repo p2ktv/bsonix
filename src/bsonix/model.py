@@ -336,6 +336,10 @@ def _wrapper(value_type: object) -> Callable[[Any], Any] | None:
     if isinstance(value_type, type) and issubclass(value_type, Model):
         return value_type.from_raw
     if origin in (typing.Union, __import__("types").UnionType):
+        present = [arg for arg in args if arg is not type(None)]
+        # `X | None` reads like `X`: a stored None never reaches the wrapper.
+        if len(present) == 1:
+            return _wrapper(present[0])
         models = [arg for arg in args if isinstance(arg, type) and issubclass(arg, Model)]
         if len(models) == 1:
             return models[0].from_raw
