@@ -1,0 +1,69 @@
+---
+title: Updates
+description: Atomic update operators, upserts, change tracking and bulk writes.
+---
+
+## Update operators
+
+Operators are methods on fields and are checked against the field type: `inc` only on numbers, `push` only on
+lists.
+
+```python
+await Warn.update_one(
+    (Warn.guild == 1) & (Warn.user == 2),
+    Warn.warns.inc(1),
+    Warn.reasons.push(Reason(mod=3, text="spam"), keep_last=20),
+    upsert=True,
+)
+```
+
+| Operator         | MongoDB      |
+| ---------------- | ------------ |
+| `set(v)`         | `$set`       |
+| `unset()`        | `$unset`     |
+| `inc(n)`         | `$inc`       |
+| `min(v)`, `max(v)` | `$min`, `$max` |
+| `push(*items)`   | `$push`      |
+| `add_to_set(v)`  | `$addToSet`  |
+| `pull(v)`        | `$pull`      |
+| `set_on_insert(v)` | `$setOnInsert` |
+
+Upserts fill in the defaults of the fields they do not set.
+
+## Dict fields
+
+For dicts keyed at runtime, `entry()` targets one key:
+
+```python
+await Day.update_one(Day.id == today, Day.counts.entry(str(channel_id)).inc(1), upsert=True)
+```
+
+## Change tracking
+
+A loaded document remembers what was assigned. `save()` sends only those fields with `$set`, so concurrent
+updates to other fields survive.
+
+```python
+warn = await Warn.get(pk)
+warn.warns = 0
+await warn.save()  # { "$set": { "warns": 0 } }
+```
+
+## Bulk writes
+
+```python
+bulk = Warn.bulk()
+for user in users:
+    bulk.update_one(Warn.user == user, Warn.warns.inc(1), upsert=True)
+await bulk.execute()  # one round trip
+```
+
+## Transactions
+
+Every call inside `async with transaction():` joins it, without passing a session around.
+
+```python
+async with transaction():
+    await Account.update_one(Account.id == a, Account.balance.inc(-10))
+    await Account.update_one(Account.id == b, Account.balance.inc(10))
+```

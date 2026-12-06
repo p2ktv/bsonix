@@ -1,0 +1,46 @@
+---
+title: Error handling
+description: Choose per model whether database errors raise or return an empty result.
+---
+
+By default, every database error raises. For data where an outage should degrade instead of fail, a model can
+opt into quiet mode:
+
+```python
+class Note(Document, collection="notes", errors="quiet"):
+    ...
+```
+
+In quiet mode, a connection, timeout or server error becomes the empty result of the call:
+
+| Call                                           | Returns on error   |
+| ---------------------------------------------- | ------------------ |
+| `to_list()`, `raw()`, `distinct()`             | `[]`               |
+| `first()`, `find_one()`, `find_one_and_*()`    | `None`             |
+| `count()`, `update_many()`, `delete_many()`    | `0`                |
+| `update_one()`, `delete_one()`, `replace_one()` | `False`           |
+| `insert()`, `save()`, `reload()`               | the document       |
+
+## What still raises
+
+- Duplicate key errors, so unique indexes keep working as locks.
+- Validation errors.
+- Any call inside a transaction.
+- Anything inside `with raising():`.
+
+```python
+from bsonix import raising
+
+with raising():
+    await Note.find(...).to_list()  # raises on a database error
+```
+
+## Observing errors
+
+Swallowed errors are logged and passed to every listener registered with `on_error`, for metrics:
+
+```python
+from bsonix import on_error
+
+on_error(lambda model, operation, error: errors_total.labels(model.__name__, operation).inc())
+```

@@ -1,0 +1,39 @@
+---
+title: Introduction
+description: A fully typed async ODM for MongoDB, built on PyMongo's native asyncio client.
+---
+
+bsonix maps MongoDB documents to Python classes. Every field is typed, so queries, updates and constructors are
+checked by Pyright and mypy as you write them, without a plugin.
+
+```python
+class Warn(Document, collection="warns"):
+    guild: Field[int]
+    user: Field[int]
+    warns: Field[int] = field(default=0)
+
+
+await Warn.find(Warn.guild == 1).sort(-Warn.warns).to_list()  # list[Warn]
+```
+
+On the class, `Warn.guild` is a query expression. On an instance, `warn.guild` is an `int`.
+
+## Why bsonix
+
+- **Typed end to end.** Filters, update operators and aggregation outputs carry the field types.
+  `Warn.find(Warn.guild == "1")` is a type error.
+- **Fast reads.** Documents are wrapped, not copied or validated on read. Reading plain fields costs about 5 to 7%
+  more than raw PyMongo.
+- **Safe writes.** Types, `Annotated` constraints and `@validator` methods are checked on write, and every problem
+  is reported at once.
+- **Small surface.** One `Document` base class, expressions on its fields, and a CLI for indexes, migrations and
+  stored shapes.
+
+<Cards>
+  <Card title="Quickstart" href="/docs/quickstart" description="Install, connect and write your first model." />
+  <Card title="Queries" href="/docs/queries" description="Filters, sorting, projections and raw reads." />
+</Cards>
+
+<Callout type="warn">
+  bsonix is pre-alpha (0.5). The API can still change before 1.0.
+</Callout>

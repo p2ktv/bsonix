@@ -1,0 +1,22 @@
+---
+title: Performance
+description: How bsonix stays close to the driver, and how it is measured.
+---
+
+| Benchmark                                   | Result                          |
+| ------------------------------------------- | ------------------------------- |
+| Read 5,000 documents with 50 fields         | 5 to 7% slower than raw PyMongo |
+| Same read, compared with Beanie             | 3.7× faster                     |
+| Writes with full validation, vs Beanie      | 2.5× faster                     |
+| 1,000 concurrent `get(pk)` over 50 ids      | 14 ms instead of 121 ms         |
+
+Numbers from `benchmarks/` on a local MongoDB 8.0. CI runs them on every change.
+
+## Why reads are cheap
+
+Reads wrap the stored document without copying or validating it. Plain fields are read straight from the stored
+dict in C.
+
+## Why writes are cheap
+
+Each model compiles its constructor and checks to straight-line code once, at class creation.

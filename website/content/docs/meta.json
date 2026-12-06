@@ -1,0 +1,4 @@
+{
+  "title": "bsonix",
+  "pages": ["---Getting started---", "index", "quickstart", "---Guides---", "models", "queries", "updates", "errors", "---Reference---", "performance"]
+}

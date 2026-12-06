@@ -1,0 +1,75 @@
+---
+title: Quickstart
+description: Install bsonix, connect to MongoDB and store your first document.
+---
+
+## Install
+
+```bash
+pip install bsonix
+```
+
+bsonix needs Python 3.12 or newer and PyMongo 4.13 or newer.
+
+<Steps>
+<Step>
+
+### Declare a model
+
+A model is a class that inherits from `Document`. Each field is annotated with `Field[...]`.
+
+```python title="models.py"
+from bsonix import Document, Field, Index, field
+
+
+class Warn(Document, collection="warns"):
+    guild: Field[int] = field(index=True)
+    user: Field[int]
+    warns: Field[int] = field(default=0)
+
+    class Meta:
+        indexes = [Index("guild", "user", unique=True)]
+```
+
+</Step>
+<Step>
+
+### Connect
+
+Call `connect` once at startup with every model you use. `create_indexes=True` creates the declared indexes.
+
+```python title="main.py"
+from bsonix import connect
+
+await connect(
+    "mongodb://localhost:27017",
+    database="app",
+    models=[Warn],
+    create_indexes=True,
+)
+```
+
+</Step>
+<Step>
+
+### Read and write
+
+```python
+await Warn(guild=1, user=2).insert()
+
+warn = await Warn.find_one((Warn.guild == 1) & (Warn.user == 2))
+if warn is not None:
+    warn.warns += 1
+    await warn.save()  # { "$set": { "warns": 1 } }
+```
+
+</Step>
+</Steps>
+
+## Next steps
+
+<Cards>
+  <Card title="Models" href="/docs/models" />
+  <Card title="Queries" href="/docs/queries" />
+  <Card title="Updates" href="/docs/updates" />
+</Cards>
