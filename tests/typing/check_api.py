@@ -11,7 +11,9 @@ from bsonix import (
     BulkResult,
     Change,
     ChangeStream,
+    Document,
     Expr,
+    Field,
     Filter,
     FindQuery,
     Push,
@@ -24,6 +26,10 @@ from bsonix import (
 from tests.integration.test_mongo_05 import PerGuild
 from tests.models import Config, Reason, Warn
 from tests.models_raw import ReasonRaw, WarnRaw
+
+
+class Pinned(Document, collection="pinned"):
+    reason: Field[Reason]
 
 
 async def check() -> None:
@@ -62,6 +68,9 @@ async def check() -> None:
     assert_type(Warn.top.at(Reason.text), Expr[str, Warn])
     assert_type(Warn.top.at(Reason.text) == "x", Filter[Warn])
     assert_type(Warn.top.at(Reason.text).set("x"), Update[Warn])
+
+    assert_type(Pinned.reason.at(Reason.mod), Expr[int, Pinned])
+    assert_type(Pinned.reason.at(Reason.text).set("x"), Update[Pinned])
     assert_type(Warn.reasons.any(Reason.mod == 1, Reason.text.startswith("a")), Filter[Warn])
 
     assert_type(Warn.find().select(Warn.user), FindQuery[Warn])
@@ -84,7 +93,7 @@ async def check() -> None:
     await Warn.update_many(Warn.guild == 1, Config.prefix.set("x"))  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.watch(operations=["drop"])  # type: ignore[list-item]  # pyright: ignore[reportArgumentType]
     Warn.watch(Config.id == "g")  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
-    Warn.top.at(Warn.guild)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+    Warn.top.at(Warn.guild)  # type: ignore[arg-type]  # pyright: ignore[reportCallIssue, reportArgumentType]
     Warn.reasons.any(Warn.guild == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     Warn.guild.any(Reason.mod == 1)  # type: ignore[misc]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
     Warn.find(Warn.top.at(Reason.text) == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

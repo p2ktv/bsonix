@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Any, Literal, cast, final
+from typing import TYPE_CHECKING, Any, Literal, cast, final, overload
 
 from .codec import encode
 from .update import ENTRY, Update
@@ -179,7 +179,12 @@ class Expr[T, M: "Model"]:
 
     # Embedded documents.
 
-    def at[U, E: Model](self: Expr[E | None, M], field: Expr[U, E]) -> Expr[U, M]:
+    @overload
+    def at[U, E: Model](self: Expr[E, M], field: Expr[U, E]) -> Expr[U, M]: ...
+    # Field types are invariant, so an optional embedded field needs its own signature.
+    @overload
+    def at[U, E: Model](self: Expr[E | None, M], field: Expr[U, E]) -> Expr[U, M]: ...  # pyright: ignore[reportOverlappingOverload]
+    def at(self, field: Expr[Any, Any]) -> Expr[Any, M]:
         """A field of the embedded document: `Warn.top.at(Reason.text) == "spam"` queries `top.text`."""
         return Expr(f"{self.key}.{field.key}", field.target)
 
