@@ -7,6 +7,7 @@ from pymongo import DeleteMany, DeleteOne, InsertOne, UpdateMany, UpdateOne
 from pymongo.errors import BulkWriteError
 
 from .errors import DuplicateKeyError
+from .quiet import guarded
 from .session import current_session
 
 if TYPE_CHECKING:
@@ -26,6 +27,10 @@ class BulkResult:
     modified: int
     deleted: int
     upserted: int
+
+
+def _no_result(_: object) -> BulkResult:
+    return BulkResult(0, 0, 0, 0, 0)
 
 
 class Bulk[D: "Document"]:
@@ -78,6 +83,7 @@ class Bulk[D: "Document"]:
         self._requests.append(DeleteMany(where.query))
         return self
 
+    @guarded(_no_result)
     async def execute(self) -> BulkResult:
         """Validate the inserts, send every write and clear the batch."""
         if not self._requests:

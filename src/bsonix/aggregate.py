@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import TYPE_CHECKING, Any, Self, cast
 
 from .expr import Expr, Filter, Query, Sort, compile_filters
+from .quiet import guarded, guarded_iter, no_items, nothing, zero
 from .session import current_session
 
 if TYPE_CHECKING:
@@ -181,18 +182,22 @@ class Aggregation[O: "Model"]:
             project["_id"] = 0
         return Aggregation(self._source, output, [*self._stages, {"$project": project}])
 
+    @guarded(no_items)
     async def to_list(self) -> list[O]:
         build = self._builder()
         return [build(raw) for raw in await self._cursor(self._stages)]
 
+    @guarded(nothing)
     async def first(self) -> O | None:
         found = await self._cursor([*self._stages, {"$limit": 1}])
         return self._builder()(found[0]) if found else None
 
+    @guarded(no_items)
     async def raw(self) -> list[dict[str, Any]]:
         """The documents as MongoDB returns them, whatever their shape."""
         return await self._cursor(self._stages)
 
+    @guarded(zero)
     async def count(self) -> int:
         """The number of documents the pipeline produces."""
         found = await self._cursor([*self._stages, {"$count": "n"}])
@@ -200,9 +205,13 @@ class Aggregation[O: "Model"]:
 
     async def __aiter__(self) -> AsyncIterator[O]:
         build = self._builder()
+        async for raw in guarded_iter(self, "aggregate", self._raw_items()):
+            yield build(raw)
+
+    async def _raw_items(self) -> AsyncIterator[dict[str, Any]]:
         cursor = await self._source.__bsonix_collection__().aggregate(self._stages, session=current_session())
         async for raw in cursor:
-            yield build(raw)
+            yield raw
 
     def _add(self, stage: Query) -> Self:
         # A new object per step, so a shared base pipeline can be extended in several ways.

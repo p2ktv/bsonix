@@ -18,6 +18,7 @@ from .loader import Loader
 from .maintenance import IndexDiff, sync_indexes
 from .model import is_coroutine_function
 from .query import FindQuery
+from .quiet import ErrorMode, false, guarded, itself, no_items, nothing, zero
 from .session import current_session
 from .update import Update
 from .writes import CollectionOps
@@ -37,12 +38,15 @@ class Document(CollectionOps):
         *,
         collection: str | None = None,
         upsert_defaults: bool | None = None,
+        errors: ErrorMode | None = None,
         **kwargs: Any,  # noqa: ANN401
     ) -> None:
         super().__init_subclass__(**kwargs)
         cls.__bsonix_collection_name__ = collection or _snake_case(cls.__name__)
         if upsert_defaults is not None:
             cls.__bsonix_upsert_defaults__ = upsert_defaults
+        if errors is not None:
+            cls.__bsonix_errors__ = errors
 
     @classmethod
     def __bsonix_collection__(cls) -> AsyncCollection[dict[str, Any]]:
@@ -58,6 +62,7 @@ class Document(CollectionOps):
         return FindQuery(cls, compile_filters(filters))
 
     @classmethod
+    @guarded(nothing)
     async def find_one(cls, *filters: Filter[Self]) -> Self | None:
         raw = await cls.__bsonix_collection__().find_one(compile_filters(filters), session=current_session())
         return None if raw is None else cls.from_raw(raw)
@@ -87,10 +92,12 @@ class Document(CollectionOps):
         return Aggregation(cls, cls, [])
 
     @classmethod
+    @guarded(zero)
     async def count(cls, *filters: Filter[Self]) -> int:
         return await cls.__bsonix_collection__().count_documents(compile_filters(filters), session=current_session())
 
     @classmethod
+    @guarded(no_items)
     async def insert_many(cls, documents: Iterable[Self]) -> list[Self]:
         docs = list(documents)
         for doc in docs:
@@ -143,6 +150,7 @@ class Document(CollectionOps):
                 declared.append(Index(f.key, unique=f.info.unique))
         return declared
 
+    @guarded(itself)
     async def insert(self) -> Self:
         """Validate and insert; the generated `_id` is stored on the document."""
         await self._before_save()
@@ -154,6 +162,7 @@ class Document(CollectionOps):
         self._mark_stored()
         return self
 
+    @guarded(itself)
     async def save(self) -> Self:
         """Validate and write the changes.
 
@@ -185,6 +194,7 @@ class Document(CollectionOps):
         self._mark_stored()
         return self
 
+    @guarded(itself)
     async def update(self, *updates: Update[Self]) -> Self:
         """Apply the updates to this document atomically on the server and load the result.
 
@@ -198,6 +208,7 @@ class Document(CollectionOps):
         self._load(fresh._data)
         return self
 
+    @guarded(false)
     async def delete(self) -> bool:
         """Delete this document by `_id`; returns whether it existed."""
         if self.pk is None:
@@ -205,6 +216,7 @@ class Document(CollectionOps):
         result = await self.__bsonix_collection__().delete_one({"_id": self.pk}, session=current_session())
         return result.deleted_count == 1
 
+    @guarded(itself)
     async def reload(self) -> Self:
         """Replace the local values with the stored ones."""
         fresh = await type(self).get(self.pk)

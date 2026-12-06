@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Mapping
 from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 from .expr import Expr, Query, Sort
+from .quiet import guarded, guarded_iter, no_items, nothing, zero
 from .session import current_session
 from .versioning import VERSION_KEY
 
@@ -52,6 +53,7 @@ class FindQuery[D: "Document"]:
         self._limit = count
         return self
 
+    @guarded(no_items)
     async def to_list(self) -> list[D]:
         build = self._model.__bsonix_builder__(self._selected)
         return [build(raw) for raw in await self._cursor().to_list()]
@@ -60,17 +62,20 @@ class FindQuery[D: "Document"]:
     async def raw(self) -> list[dict[str, Any]]: ...
     @overload
     async def raw[R: Mapping[str, Any]](self, shape: type[R]) -> list[R]: ...
+    @guarded(no_items)
     async def raw(self, shape: object = None) -> list[Any]:
         """The documents as stored, without building models: the fastest read. `shape` only types the result,
         typically the TypedDict that `bsonix raw` generated (`WarnRaw`); nothing is checked. `_id` is left out,
         as the generated shapes have none, so the documents are JSON safe as long as their fields are."""
         return cast("list[Any]", await self._cursor(raw=True).to_list())
 
+    @guarded(nothing)
     async def first(self) -> D | None:
         self._limit = 1
         found = await self._cursor().to_list()
         return self._model.from_raw(found[0], selected=self._selected) if found else None
 
+    @guarded(zero)
     async def count(self) -> int:
         """Count the matching documents, honouring `skip` and `limit`."""
         options: dict[str, Any] = {}
@@ -84,8 +89,12 @@ class FindQuery[D: "Document"]:
 
     async def __aiter__(self) -> AsyncIterator[D]:
         build = self._model.__bsonix_builder__(self._selected)
-        async for raw in self._cursor():
+        async for raw in guarded_iter(self, "find", self._raw_items()):
             yield build(raw)
+
+    async def _raw_items(self) -> AsyncIterator[dict[str, Any]]:
+        async for raw in self._cursor():
+            yield raw
 
     def _cursor(self, *, raw: bool = False) -> Any:  # noqa: ANN401
         projection: dict[str, int] | None = dict.fromkeys(self._selected, 1) if self._selected is not None else None

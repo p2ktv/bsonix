@@ -69,6 +69,10 @@ await warn.save()
   `bsonix schema app.models` writes JSON Schema (Draft 2020-12, constraints included).
 - `select()` loads only some fields; reading another raises instead of showing a default, and `save()` never
   overwrites what wasn't loaded. `bulk()` sends many writes in one round trip.
+- `class Note(Document, errors="quiet")`: a database error (connection, timeout, server) becomes the empty result of
+  the call (`[]`, `None`, `0`, `False`, the document itself for `insert()`/`save()`), logged and passed to
+  `on_error(listener)`. Duplicate keys, validation errors and calls inside a transaction still raise, and
+  `with raising():` turns it off for a block.
 - Transactions without passing sessions around: every call inside `async with transaction():` joins it.
   `run_in_transaction(fn)` retries on transient errors.
 - Change streams: `async for change in Warn.watch(Warn.guild == 1)` yields typed `Change[Warn]` objects,

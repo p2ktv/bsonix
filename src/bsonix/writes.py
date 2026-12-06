@@ -11,6 +11,7 @@ from .codec import encode
 from .errors import DuplicateKeyError
 from .expr import Expr, Filter, Query, compile_filters
 from .model import Model
+from .quiet import ErrorMode, false, guarded, no_items, nothing, zero
 from .session import current_session
 from .update import Update, compile_updates
 
@@ -22,12 +23,16 @@ class CollectionOps(Model):
     # Upserts add the defaults of the fields they don't set (`$setOnInsert`); `upsert_defaults=False` on the class
     # turns that off, for collections whose other writers rely on missing keys.
     __bsonix_upsert_defaults__: ClassVar[bool] = True
+    # `errors="quiet"` on the class: database errors (connection, timeout, server) become the empty result of the
+    # call, logged and passed to `on_error` listeners. Duplicate keys, validation and transactions still raise.
+    __bsonix_errors__: ClassVar[ErrorMode] = "raise"
 
     @classmethod
     def __bsonix_collection__(cls) -> AsyncCollection[dict[str, Any]]:
         raise NotImplementedError
 
     @classmethod
+    @guarded(false)
     async def delete_one(cls, *filters: Filter[Self]) -> bool:
         """Delete the first matching document; returns whether there was one."""
         if not filters:
@@ -36,6 +41,7 @@ class CollectionOps(Model):
         return result.deleted_count == 1
 
     @classmethod
+    @guarded(nothing)
     async def find_one_and_delete(cls, *filters: Filter[Self]) -> Self | None:
         """Delete the first matching document and return it."""
         if not filters:
@@ -44,6 +50,7 @@ class CollectionOps(Model):
         return None if raw is None else cls.from_raw(raw)
 
     @classmethod
+    @guarded(no_items)
     async def distinct[T](cls, field: Expr[T, Self], *filters: Filter[Self]) -> list[T]:
         """The distinct stored values of `field` among the matching documents (list fields give their items)."""
         values = await cls.__bsonix_collection__().distinct(
@@ -52,6 +59,7 @@ class CollectionOps(Model):
         return cast("list[T]", values)
 
     @classmethod
+    @guarded(false)
     async def replace_one(cls, where: Filter[Self], document: Self, *, upsert: bool = False) -> bool:
         """Validate `document` and store it in place of the first match (inserted with `upsert`); returns whether
         one matched or was inserted. The stored `_id` stays: `document`'s own is not sent."""
@@ -67,6 +75,7 @@ class CollectionOps(Model):
         return result.matched_count == 1 or result.upserted_id is not None
 
     @classmethod
+    @guarded(zero)
     async def delete_many(cls, *filters: Filter[Self]) -> int:
         """Delete every matching document and return how many went. Without filters nothing is deleted."""
         if not filters:
@@ -75,6 +84,7 @@ class CollectionOps(Model):
         return result.deleted_count
 
     @classmethod
+    @guarded(false)
     async def update_one(cls, where: Filter[Self], *updates: Update[Self], upsert: bool = False) -> bool:
         """Apply the updates to the first match; returns whether one matched (or was inserted, with `upsert`).
 
@@ -90,6 +100,7 @@ class CollectionOps(Model):
         return result.matched_count == 1 or result.upserted_id is not None
 
     @classmethod
+    @guarded(zero)
     async def update_many(cls, where: Filter[Self], *updates: Update[Self]) -> int:
         """Apply the updates to every match and return how many changed. Use `Filter.raw({})` to update all."""
         query, update = cls._update_parts(where, updates, upsert=False)
@@ -100,6 +111,7 @@ class CollectionOps(Model):
         return result.modified_count
 
     @classmethod
+    @guarded(nothing)
     async def find_one_and_update(
         cls, where: Filter[Self], *updates: Update[Self], upsert: bool = False
     ) -> Self | None:

@@ -71,6 +71,8 @@ from .model import (
     validator as validator,
 )
 from .query import FindQuery as FindQuery
+from .quiet import on_error as on_error
+from .quiet import raising as raising
 from .raw import raw_name as raw_name
 from .raw import raw_type as raw_type
 from .raw import render_raw_module as render_raw_module
