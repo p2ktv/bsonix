@@ -27,3 +27,12 @@ def test_raw_updates_merge_and_conflict() -> None:
     assert merged == {"$inc": {"warns": 1}, "$set": {"top.text": "x"}, "$unset": {"last": ""}}
     with pytest.raises(ValueError, match="twice"):
         compile_updates(Warn, [Warn.warns.inc(1), Update.raw({"$set": {"warns": 2}})])
+
+
+def test_pipeline_stands_alone() -> None:
+    stage = {"$set": {"warns": {"$add": [{"$ifNull": ["$warns", 0]}, 1]}}}
+    assert Warn._update_parts(Warn.user == 1, [Update.pipeline(stage)], upsert=True) == ({"user": 1}, [stage])
+    with pytest.raises(ValueError, match="combined"):
+        Warn._update_parts(Warn.user == 1, [Update.pipeline(stage), Warn.warns.inc(1)], upsert=False)
+    with pytest.raises(ValueError, match="stage"):
+        Update.pipeline()

@@ -116,7 +116,12 @@ class CollectionOps(Model):
     @classmethod
     def _update_parts(
         cls, where: Filter[Self], updates: Iterable[Update[Self]], *, upsert: bool
-    ) -> tuple[Query, Query]:
+    ) -> tuple[Query, Query | list[Query]]:
+        updates = list(updates)
+        if any(update.op == "pipeline" for update in updates):
+            if len(updates) != 1:
+                raise ValueError("Update.pipeline() can't be combined with other updates")
+            return where.query, cast("list[Query]", updates[0].value)
         update = compile_updates(cls, updates)
         if upsert and cls.__bsonix_upsert_defaults__:
             defaults = _insert_defaults(cls, where.query, update)

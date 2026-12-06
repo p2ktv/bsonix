@@ -21,6 +21,7 @@ from bsonix import (
     Max,
     Push,
     Sum,
+    Update,
     bind,
     connect,
     disconnect,
@@ -188,3 +189,14 @@ async def test_partial_unique_index(db: AsyncDatabase[dict[str, Any]]) -> None:
     await Window(guild=1).insert()
     with pytest.raises(DuplicateKeyError):
         await Window(guild=1).insert()
+
+
+async def test_pipeline_updates(db: AsyncDatabase[dict[str, Any]]) -> None:
+    bump = Update.pipeline({"$set": {"warns": {"$add": [{"$ifNull": ["$warns", 0]}, 2]}, "guild": 7}})
+    assert await Warn.update_one(Warn.user == 70, bump, upsert=True)
+    after = await Warn.find_one_and_update(Warn.user == 70, bump)
+    assert after is not None and after.warns == 4
+    async with Warn.bulk(ordered=False) as bulk:
+        bulk.update_one(Warn.user == 70, bump)
+        bulk.update_one(Warn.user == 71, bump, upsert=True)
+    assert sorted(w.warns for w in await Warn.find(Warn.guild == 7).to_list()) == [2, 6]

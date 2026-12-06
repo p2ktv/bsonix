@@ -11,7 +11,18 @@ if TYPE_CHECKING:
     from .model import Model
 
 type UpdateOp = Literal[
-    "$set", "$setOnInsert", "$unset", "$inc", "$min", "$max", "$push", "$addToSet", "$pull", "$pullWhere", "raw"
+    "$set",
+    "$setOnInsert",
+    "$unset",
+    "$inc",
+    "$min",
+    "$max",
+    "$push",
+    "$addToSet",
+    "$pull",
+    "$pullWhere",
+    "raw",
+    "pipeline",
 ]
 
 
@@ -37,6 +48,14 @@ class Update[M: "Model"]:
         self.options = options
 
     @staticmethod
+    def pipeline(*stages: Mapping[str, Any]) -> Update[Any]:
+        """An update pipeline (`[{"$set": {"total": {"$add": ["$a", "$b"]}}}]`), for values computed from the stored
+        document in the same atomic write. It must be the only update of its write, and upserts add no defaults."""
+        if not stages:
+            raise ValueError("Update.pipeline() needs at least one stage")
+        return Update("pipeline", "", [dict(stage) for stage in stages], None)
+
+    @staticmethod
     def raw(document: Mapping[str, Mapping[str, Any]]) -> Update[Any]:
         """A hand-written update document (`{"$set": {"a.b": 1}}`), sent unchecked; the escape hatch for dynamic
         paths and operators bsonix doesn't model. It may be combined with other updates of other paths."""
@@ -56,6 +75,8 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
     out: dict[str, dict[str, object]] = {}
     errors: list[tuple[str, str]] = []
     for update in updates:
+        if update.op == "pipeline":
+            raise ValueError("Update.pipeline() can't be combined with other updates")
         if update.op == "raw":
             for raw_op, fields in cast("dict[str, dict[str, object]]", update.value).items():
                 for key, raw_value in fields.items():
@@ -107,7 +128,7 @@ def _value(model: type[Model], attr: str, update: Update[Any], path: str, errors
             return {"$in": [encode(item) for item in _items(update)]}
         case "$pullWhere":
             return update.value
-        case "raw":
+        case "raw" | "pipeline":
             return None
 
 
