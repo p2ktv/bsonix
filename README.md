@@ -42,6 +42,8 @@ await warn.save()
   embedded documents (which can change in place), so concurrent updates to other fields survive.
 - Embedded fields and arrays in queries and updates: `Warn.top.at(Reason.text) == "spam"`,
   `Warn.reasons.any(Reason.mod == 1)`, `Warn.reasons.each(Reason.mod) == 1`, `Warn.top.at(Reason.text).set("x")`.
+- Dict fields with keys known only at runtime: `Day.counts.entry(channel_id).inc(1)` updates `counts.<id>`, and
+  `set` checks the value against the dict's value type.
 - Typed aggregation: the output shape is a declared model, and filters after `group()` are on it.
 
   ```python

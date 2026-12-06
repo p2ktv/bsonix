@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Literal, cast, final
 
 from .codec import encode
-from .update import Update
+from .update import ENTRY, Update
 
 if TYPE_CHECKING:
     from .model import Model
@@ -166,6 +166,16 @@ class Expr[T, M: "Model"]:
     def pull_where[E: Model](self: Expr[list[E], M], *filters: Filter[E]) -> Update[M]:
         """Remove every item that matches the filters: `Warn.reasons.pull_where(Reason.mod == 1)`."""
         return Update("$pullWhere", self.key, compile_filters(filters), self.target)
+
+    # Dicts.
+
+    def entry[V](self: Expr[dict[str, V], M], name: str) -> Expr[V, M]:
+        """One entry of a dict field, for keys only known at runtime: `Day.counts.entry(channel_id).inc(1)` updates
+        `counts.<channel_id>`; `set` checks the value against the dict's value type."""
+        if not name or "." in name or name.startswith("$"):
+            raise ValueError(f"{name!r} can't be a dict key in a query or update")
+        target = None if self.target is None else (self.target[0], f"{self.target[1]}{ENTRY}")
+        return Expr(f"{self.key}.{name}", target)
 
     # Embedded documents.
 

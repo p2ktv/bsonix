@@ -6,6 +6,9 @@ from typing import TYPE_CHECKING, Any, Literal, cast, final
 from .codec import encode
 from .errors import ValidationError
 
+# Marks an update target as one entry of a dict field (`Expr.entry`): "counts" + ENTRY.
+ENTRY = "[]"
+
 if TYPE_CHECKING:
     from .expr import Query
     from .model import Model
@@ -91,6 +94,10 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
         if any(_overlaps(update.key, key) for fields in out.values() for key in fields):
             raise ValueError(f"{model.__name__}.{update.key} is changed twice in one update")
         owner.__bsonix_resolve__()
+        if attr.endswith(ENTRY):
+            value = _entry_value(owner, attr.removesuffix(ENTRY), update, errors)
+            out.setdefault(update.op, {})[update.key] = value
+            continue
         value = _value(owner, attr, update, update.key, errors)
         op: str = "$pull" if update.op == "$pullWhere" else update.op
         if value is None and op in ("$set", "$setOnInsert") and owner.__bsonix_fields__[attr].info.omit_none:
@@ -129,6 +136,22 @@ def _value(model: type[Model], attr: str, update: Update[Any], path: str, errors
         case "$pullWhere":
             return update.value
         case "raw" | "pipeline":
+            return None
+
+
+def _entry_value(model: type[Model], attr: str, update: Update[Any], errors: list[tuple[str, str]]) -> object:
+    # The value is checked as a one-entry dict of the field, which applies the dict's value type.
+    match update.op:
+        case "$set" | "$setOnInsert" | "$min" | "$max":
+            name = update.key.rsplit(".", 1)[1]
+            checked = model.__bsonix_check_field__(attr, {name: update.value}, update.key, errors)
+            return cast("dict[str, object]", checked)[name] if isinstance(checked, dict) else None
+        case "$unset":
+            return ""
+        case "$inc":
+            return _value(model, attr, update, update.key, errors)
+        case _:
+            errors.append((update.key, f"{update.op} isn't supported on a dict entry"))
             return None
 
 
