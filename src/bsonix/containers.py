@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from .codec import encode
 
@@ -71,3 +71,29 @@ for _name in (
 
 for _name in ("__setitem__", "__delitem__", "__ior__", "pop", "popitem", "clear", "update", "setdefault"):
     setattr(ModelDict, _name, _syncing_dict(_name))
+
+
+# In a partial document's `_selected`, marks a top-level key loaded in part; no stored key starts with it.
+PARTIAL = "~"
+
+
+class PartialDict(dict[str, Any]):
+    """A stored subdocument loaded in part (`FindQuery.select`): an embedded model built from it knows its keys are
+    all that was loaded, so reading another field raises instead of returning a default."""
+
+    __slots__ = ()
+
+
+class PartialList(list[Any]):
+    """A stored list loaded in part, holding `PartialDict` items."""
+
+    __slots__ = ()
+
+
+def as_partial(value: object) -> object:
+    """Mark a loaded-in-part value, and every subdocument inside it."""
+    if isinstance(value, dict):
+        return PartialDict({key: as_partial(item) for key, item in cast("dict[str, object]", value).items()})
+    if isinstance(value, list):
+        return PartialList(as_partial(item) for item in cast("list[object]", value))
+    return value

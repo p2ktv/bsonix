@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, dataclass_transform
 from . import fields as fields_module
 from .codec import encode
 from .compiled import CheckFn, InitFn, compile_check, compile_init
-from .containers import ModelDict, ModelList
+from .containers import PARTIAL, ModelDict, ModelList, PartialDict, as_partial
 from .descriptors import Guarded, PlainField, guard, is_plain
 from .errors import ValidationError
 from .fields import MISSING, Field, FieldInfo, field
@@ -162,6 +162,12 @@ class Model(metaclass=ModelMeta):
         # `_selected` and `_whole` stay unset on the common path: `__getattr__` supplies their defaults.
         if selected is not None:
             _set_selected(obj, selected)
+            for key in selected:
+                if key[:1] == PARTIAL and (value := raw.get(key[1:])) is not None:
+                    raw[key[1:]] = as_partial(value)
+        elif raw.__class__ is PartialDict:
+            # Built from a subdocument loaded in part: only what it holds was loaded.
+            _set_selected(obj, frozenset(raw))
         # An upgraded document is checked and written whole by the next `save()`; a partial one is upgraded only in
         # memory.
         elif cls.__bsonix_version__ and upgrade(cls, raw):

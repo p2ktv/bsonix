@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast, final, overload
 
 from .codec import encode
+from .containers import PartialDict, PartialList
 from .errors import MissingFieldError
 from .expr import Expr
 
@@ -100,7 +101,7 @@ class Field[T]:
         except KeyError:
             raw = self._default(obj)
         kind = raw.__class__
-        if kind is list or kind is dict:
+        if kind is list or kind is dict or kind is PartialDict or kind is PartialList:
             # Lists and embedded documents can change in place, unseen by `__set__`: `save()` checks and writes them.
             mark(obj, self.key, self.single)
         wrap = self.wrap

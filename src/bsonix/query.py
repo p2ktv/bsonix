@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Mapping
 from typing import TYPE_CHECKING, Any, Self, cast, overload
 
+from .containers import PARTIAL
 from .expr import Expr, Query, Sort
 from .quiet import guarded, guarded_iter, no_items, nothing, zero
 from .session import current_session
@@ -40,17 +41,16 @@ class FindQuery[D: "Document"]:
         """Load only these fields (and `_id`). Reading another one raises `MissingFieldError`; `save()` writes only
         what changed, so partial documents never overwrite the fields they lack.
 
-        Takes top-level fields, and `first_match()` of a list at any depth."""
-        keys: list[str] = []
-        for f in fields:
-            if "." in f.key.removesuffix(".$") and not f.key.endswith(".$"):
-                raise ValueError(f"select() takes top-level fields or first_match(), not {f.key!r}")
-            keys.append(f.key)
+        Also takes fields of embedded documents (`Warn.top.at(Reason.text)`) and `first_match()` of a list. The
+        top-level field holding them is then loaded in part: reading what wasn't loaded raises too, and `save()`
+        refuses to write it back, since that would drop the rest; change it with update operators."""
+        keys = [f.key for f in fields]
         always = ["_id", VERSION_KEY] if self._model.__bsonix_version__ else ["_id"]
         # A polymorphic read needs the tag to build the right variant.
         if (tag_field := self._model.__bsonix_tag_field__) is not None:
             always.append(tag_field)
-        self._selected = frozenset({*always, *(key.split(".", 1)[0] for key in keys)})
+        partial = {f"{PARTIAL}{key.split('.', 1)[0]}" for key in keys if "." in key}
+        self._selected = frozenset({*always, *(key.split(".", 1)[0] for key in keys), *partial})
         self._projection = dict.fromkeys([*always, *keys], 1)
         return self
 

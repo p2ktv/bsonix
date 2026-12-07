@@ -53,13 +53,17 @@ rows[0].note    # raises MissingFieldError
 Reading an unselected field raises instead of returning a default, so a projection can never pass for real data.
 `save()` on a partial document writes only what changed and never overwrites the fields it did not load.
 
-`first_match()` loads only the first list item the filter matched, as a list of one:
+Fields of embedded documents can be selected too, and `first_match()` loads only the first list item the filter
+matched, as a list of one:
 
 ```python
+names = await Guild.find().select(Guild.settings.at(Settings.name)).raw()
 warn = await Warn.find(Warn.reasons.each(Reason.mod) == 7).select(Warn.reasons.first_match()).first()
 ```
 
-It also works for a list inside an embedded document; of that document, only the list is loaded then.
+The top-level field holding them is then loaded in part. Reading what wasn't loaded raises `MissingFieldError`
+there as well, and `save()` raises `ValueError` once that field was read or set, since writing it back would drop
+the rest. Change such fields with update operators, such as `matched()`.
 
 ## Raw reads
 

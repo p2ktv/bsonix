@@ -12,6 +12,7 @@ from .aggregate import Aggregation
 from .bulk import Bulk
 from .changes import ChangeStream, Operation, change_pipeline
 from .client import collection_of
+from .containers import PARTIAL
 from .descriptors import Guarded
 from .errors import DocumentNotFound, DuplicateKeyError
 from .expr import Filter, Query
@@ -225,6 +226,7 @@ class Document(CollectionOps):
         """
         if self._whole and self.pk is None:
             return await self.insert()
+        self._refuse_partial(self._changed)
         await self._before_save()
         changed = self._changed
         collection = self.__bsonix_collection__()
@@ -246,6 +248,15 @@ class Document(CollectionOps):
             raise DuplicateKeyError(str(exc)) from exc
         self._mark_stored()
         return self
+
+    def _refuse_partial(self, changed: Iterable[str] | None) -> None:
+        # A field loaded in part would be written back without the rest of it.
+        selected = self._selected
+        if changed and selected is not None and (partial := sorted(k for k in changed if f"{PARTIAL}{k}" in selected)):
+            raise ValueError(
+                f"{type(self).__name__}.{partial[0]} was loaded in part (a nested select() or first_match()), so "
+                "save() can't write it back: change it with update operators"
+            )
 
     @guarded(itself)
     async def update(self, *updates: Update[Self]) -> Self:

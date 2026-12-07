@@ -49,5 +49,6 @@ async def test_select_loads_only_the_chosen_fields(db: FakeDatabase) -> None:
     await partial.save()
     stored = await Warn.find_one(Warn.guild == 1)
     assert stored is not None and (stored.warns, stored.state) == (6, "closed")
-    with pytest.raises(ValueError, match="top-level"):
-        Warn.find().select(Warn.top.at(Reason.text))
+    # A field of an embedded document is projected as such; its document counts as loaded in part.
+    await Warn.find().select(Warn.top.at(Reason.text)).to_list()
+    assert db["warns"].projections[-1] == {"_id": 1, "top.text": 1}

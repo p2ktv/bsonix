@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from pymongo import AsyncMongoClient
 
-from bsonix import Document, EmbeddedDocument, Field, ValidationError, connect, disconnect, field
+from bsonix import Document, EmbeddedDocument, Field, MissingFieldError, ValidationError, connect, disconnect, field
 from tests.models import Reason, Warn
 
 URI = os.environ.get("BSONIX_TEST_URI")
@@ -69,5 +69,30 @@ async def test_first_match_loads_only_the_matching_item(database: str) -> None:
     assert raw == [{"settings": {"rules": [{"id": "r2", "runs": 5}]}}]
     warn = await Warn.find(Warn.reasons.each(Reason.mod) == 7).select(Warn.reasons.first_match()).first()
     assert warn is not None and [r.text for r in warn.reasons] == ["a"]
-    with pytest.raises(ValueError, match="top-level"):
-        Guild.find().select(rules)
+
+
+async def test_nested_select_loads_only_that_part(database: str) -> None:
+    rules = Guild.settings.at(Settings.rules)
+    raw = await Guild.find(Guild.gid == 1).select(rules).raw()
+    assert raw == [{"settings": {"rules": [{"id": "r1", "runs": 0}, {"id": "r2", "runs": 5}]}}]
+    guild = await Guild.find(Guild.gid == 1).select(rules).first()
+    assert guild is not None and [r.id for r in guild.settings.rules] == ["r1", "r2"]
+    with pytest.raises(MissingFieldError):
+        _ = guild.settings.name
+
+
+async def test_save_refuses_fields_loaded_in_part(database: str) -> None:
+    warn = (
+        await Warn.find(Warn.reasons.each(Reason.mod) == 7)
+        .select(Warn.reasons.first_match(), Warn.warns, Warn.saved)
+        .first()
+    )
+    assert warn is not None
+    warn.warns = 3
+    await warn.save()  # `reasons` wasn't touched: fine
+    assert len(warn.reasons) == 1
+    warn.warns = 4
+    with pytest.raises(ValueError, match="loaded in part"):
+        await warn.save()
+    stored = await Warn.find_one(Warn.user == 1)
+    assert stored is not None and (stored.warns, len(stored.reasons)) == (3, 2)
