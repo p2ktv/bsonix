@@ -22,8 +22,9 @@ await warn.save()
 # { "$set": { "warns": 4, "note": "repeat offender" } }
 ```
 
-Lists and embedded documents can change in place, so a field that was read as one is saved too. Other fields are
-never written, so concurrent updates to them survive.
+Lists, dicts and embedded documents can change in place, so a field that was read as one is saved too. A
+`list[...]` or `dict[str, ...]` of embedded documents returns the items as models, and changes to them reach the
+stored document. Other fields are never written, so concurrent updates to them survive.
 
 `save()` on a new document inserts it, or upserts it by `_id` when it has one.
 

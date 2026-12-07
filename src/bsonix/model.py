@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, dataclass_transform
 from . import fields as fields_module
 from .codec import encode
 from .compiled import CheckFn, InitFn, compile_check, compile_init
-from .containers import ModelList
+from .containers import ModelDict, ModelList
 from .descriptors import Guarded, PlainField, guard, is_plain
 from .errors import ValidationError
 from .fields import MISSING, Field, FieldInfo, field
@@ -328,7 +328,8 @@ def _field_value_type(hint: object) -> object:
 
 
 def _wrapper(value_type: object) -> Callable[[Any], Any] | None:
-    # Embedded models (alone, optional or in a list) come back as models; everything else is returned as stored.
+    # Embedded models (alone, optional, in a list or as dict values) come back as models; everything else is
+    # returned as stored.
     origin = get_origin(value_type)
     args = get_args(value_type)
     if origin is typing.Annotated:
@@ -346,6 +347,9 @@ def _wrapper(value_type: object) -> Callable[[Any], Any] | None:
     if origin is list and args and isinstance(args[0], type) and issubclass(args[0], Model):
         item = args[0].from_raw
         return lambda raw: ModelList(raw, item)
+    if origin is dict and len(args) == 2 and isinstance(args[1], type) and issubclass(args[1], Model):
+        value = args[1].from_raw
+        return lambda raw: ModelDict[str, Model](raw, value)
     return None
 
 

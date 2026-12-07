@@ -17,7 +17,7 @@ Typed async ODM on `pymongo.AsyncMongoClient`. Python 3.12+, MIT. The first user
 - `raw.py` / `schema.py`: the stored shape per model (`raw_fields`: stored key, field type, required = no default and `Meta.raw_total` not False). Runtime TypedDict (`raw_type`), Python source (`render_raw_module`, no `from __future__` import: TypedDict must see `NotRequired`), JSON Schema with the AutoMod contracts conventions (`x-bson`). An undeclared `_id` is not part of the shape. Generated source must stay ruff-format stable.
 - `aggregate.py`: `Aggregation[O]` is immutable per step; `group()`/`project()` switch `O` and append a `$project` that maps to the output model's stored keys. `unwind()`/`stage()` mark the shape unknown until the next group/project.
 - `loader.py`: `Loader` coalesces `get(pk)` calls of one loop tick into a `$in` query, fetched as `RawBSONDocument` and decoded once per caller. Not used inside transactions.
-- `update.py`: `Update` and `compile_updates` (checks values against the fields). `containers.py`: `ModelList`, the write-through list a `list[EmbeddedDocument]` field returns.
+- `update.py`: `Update` and `compile_updates` (checks values against the fields). `containers.py`: `ModelList` and `ModelDict`, the write-through list and dict that `list[EmbeddedDocument]` and `dict[str, EmbeddedDocument]` fields return.
 
 ## Rules
 

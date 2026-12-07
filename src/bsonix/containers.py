@@ -35,9 +35,39 @@ def _syncing(name: str) -> Callable[..., Any]:
     return call
 
 
-# Patched in after the class so type checkers keep `list`'s own signatures.
+class ModelDict[K, V](dict[K, V]):
+    """What a `dict[str, EmbeddedDocument]` field returns: changes in place reach the stored document, as with
+    `ModelList`."""
+
+    __slots__ = ("_raw",)
+
+    def __init__(self, raw: dict[Any, Any], wrap: Callable[[Any], V]) -> None:
+        super().__init__((key, wrap(entry)) for key, entry in raw.items())
+        self._raw = raw
+
+    def _sync(self) -> None:
+        self._raw.clear()
+        self._raw.update((key, encode(item)) for key, item in self.items())
+
+
+def _syncing_dict(name: str) -> Callable[..., Any]:
+    method: Callable[..., Any] = getattr(dict, name)
+
+    def call(self: ModelDict[Any, Any], *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+        result = method(self, *args, **kwargs)
+        self._sync()
+        return result
+
+    call.__name__ = name
+    return call
+
+
+# Patched in after the classes so type checkers keep `list`'s and `dict`'s own signatures.
 for _name in (
     "append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse",
     "__setitem__", "__delitem__", "__iadd__", "__imul__",
 ):  # fmt: skip
     setattr(ModelList, _name, _syncing(_name))
+
+for _name in ("__setitem__", "__delitem__", "__ior__", "pop", "popitem", "clear", "update", "setdefault"):
+    setattr(ModelDict, _name, _syncing_dict(_name))

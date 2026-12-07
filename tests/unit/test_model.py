@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from bsonix import MissingFieldError, ValidationError
+from bsonix import EmbeddedDocument, Field, MissingFieldError, ValidationError, field
 from tests.models import Config, Kind, Reason, Warn
 
 
@@ -100,3 +100,21 @@ def test_embedded_lists_change_in_place() -> None:
     w.reasons.sort(key=lambda r: -r.mod)
     assert w.to_raw()["reasons"] == [{"mod": 3, "text": "c"}, {"mod": 2, "text": "B"}]
     assert w.reasons == [Reason(mod=3, text="c"), Reason(mod=2, text="B")]
+
+
+class Board(EmbeddedDocument):
+    by_user: Field[dict[str, Reason]] = field(default_factory=dict)
+
+
+def test_embedded_dicts_change_in_place() -> None:
+    board = Board.from_raw({"by_user": {"a": {"mod": 1, "text": "a"}}})
+    assert isinstance(board.by_user["a"], Reason)
+    board.by_user["a"].text = "A"
+    board.by_user["b"] = Reason(mod=2, text="b")
+    board.by_user.update(c=Reason(mod=3, text="c"))
+    board.by_user.setdefault("d", Reason(mod=4, text="d"))
+    del board.by_user["c"]
+    assert board.by_user.pop("d") == Reason(mod=4, text="d")
+    assert board.to_raw()["by_user"] == {"a": {"mod": 1, "text": "A"}, "b": {"mod": 2, "text": "b"}}
+    board.by_user.clear()
+    assert board.to_raw()["by_user"] == {}
