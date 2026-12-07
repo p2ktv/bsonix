@@ -24,6 +24,7 @@ from bsonix import (
     transaction,
 )
 from tests.integration.test_mongo_05 import PerGuild
+from tests.integration.test_polymorphic import Call, Note, Record
 from tests.models import Config, Reason, Warn
 from tests.models_raw import ReasonRaw, WarnRaw
 
@@ -123,3 +124,10 @@ async def check_05() -> None:
     Warn.aggregate().unwind(Warn.guild)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
     raw["nope"]  # type: ignore[typeddict-item]  # pyright: ignore[reportGeneralTypeIssues]
     raw["warns"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
+
+    # Polymorphic collections: the base reads as the base type, each variant as itself and keeps the base's fields.
+    assert_type(await Record.find().to_list(), list[Record])
+    assert_type(await Note.find(Note.session == "s").to_list(), list[Note])
+    assert_type(Call.seq, Expr[int, Call])
+    assert_type(await Call.update_one(Call.seq == 1, Call.ms.set(1)), bool)
+    Note.find(Call.seq == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]

@@ -22,22 +22,36 @@ if TYPE_CHECKING:
 # Type checkers can't see a TypedDict built at runtime, so `bsonix raw` writes them out as source too.
 
 
+def _meta(model: type[Model], name: str, default: object) -> object:
+    # A variant of a polymorphic collection inherits its base's `Meta` (for indexes), but its shape is its own:
+    # only what its own `Meta` sets counts.
+    if model.__bsonix_tag__ is None:
+        return getattr(getattr(model, "Meta", None), name, default)
+    for klass in model.__mro__:
+        if klass.__dict__.get("__bsonix_tag__") is None and klass is not model:
+            break
+        meta = klass.__dict__.get("Meta")
+        if meta is not None and name in vars(meta):
+            return cast("object", vars(meta)[name])
+    return default
+
+
 def raw_name(model: type[Model]) -> str:
     """`Meta.raw_name`, else `<Model>Raw`."""
-    name = getattr(getattr(model, "Meta", None), "raw_name", None)
+    name = _meta(model, "raw_name", None)
     return name if isinstance(name, str) else f"{model.__name__}Raw"
 
 
 def _raw_module(model: type[Model]) -> str | None:
     # `Meta.raw_module`: the shape is declared in that module already (shared with hand-written TypedDicts while a
     # codebase migrates), so generated modules import it instead of declaring a second one.
-    module = getattr(getattr(model, "Meta", None), "raw_module", None)
+    module = _meta(model, "raw_module", None)
     return module if isinstance(module, str) else None
 
 
 def _raw_total(model: type[Model]) -> bool:
     # `Meta.raw_total = False` makes every key optional, for shapes that projections cut down.
-    total = getattr(getattr(model, "Meta", None), "raw_total", True)
+    total = _meta(model, "raw_total", True)
     return total is not False
 
 
@@ -56,6 +70,15 @@ def raw_fields(model: type[Model]) -> list[tuple[str, object, bool]]:
         out.append((f.key, value_type, required))
     if model.__bsonix_version__:
         out.append((VERSION_KEY, int, False))
+    if (tag_field := model.__bsonix_tag_field__) is not None:
+        # A variant always stores its own tag; the base any of them.
+        tag = model.__bsonix_tag__
+        declared = any(entry[0] == tag_field for entry in out)
+        if tag is not None:
+            out = [entry for entry in out if entry[0] != tag_field]
+            out.append((tag_field, Literal[tag], True))
+        elif not declared:
+            out.append((tag_field, str, True))
     return out
 
 

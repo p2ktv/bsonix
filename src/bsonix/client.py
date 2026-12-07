@@ -60,8 +60,10 @@ async def disconnect() -> None:
     set_default_client(None)
 
 
-def collection_of(model: type[Document]) -> AsyncCollection[dict[str, Any]]:
+def collection_of(model: type[Document], *, fallback: type[Document] | None = None) -> AsyncCollection[dict[str, Any]]:
     try:
         return _collections[model]
     except KeyError:
+        if fallback is not None and fallback in _collections:
+            return _collections[fallback]
         raise NotConnectedError(f"{model.__name__} is not registered: pass it to connect(models=[...])") from None

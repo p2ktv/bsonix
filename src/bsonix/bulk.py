@@ -78,11 +78,11 @@ class Bulk[D: "Document"]:
         return self
 
     def delete_one(self, where: Filter[D]) -> Self:
-        self._requests.append(DeleteOne(where.query))
+        self._requests.append(DeleteOne(self._model._where((where,))))
         return self
 
     def delete_many(self, where: Filter[D]) -> Self:
-        self._requests.append(DeleteMany(where.query))
+        self._requests.append(DeleteMany(self._model._where((where,))))
         return self
 
     @guarded(_no_result)

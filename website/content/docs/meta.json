@@ -11,6 +11,7 @@
     "defaults",
     "validation",
     "indexes",
+    "polymorphic",
     "---Reading---",
     "queries",
     "reading",

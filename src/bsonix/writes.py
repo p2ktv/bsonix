@@ -32,12 +32,22 @@ class CollectionOps(Model):
         raise NotImplementedError
 
     @classmethod
+    def _where(cls, filters: Iterable[Filter[Any]]) -> Query:
+        """The filters as one query; a variant of a polymorphic collection only ever sees its own documents."""
+        query = compile_filters(filters)
+        tag = cls.__bsonix_tag__
+        if tag is None:
+            return query
+        scope: Query = {cast("str", cls.__bsonix_tag_field__): tag}
+        return {"$and": [query, scope]} if query else scope
+
+    @classmethod
     @guarded(false)
     async def delete_one(cls, *filters: Filter[Self]) -> bool:
         """Delete the first matching document; returns whether there was one."""
         if not filters:
             raise ValueError("delete_one() needs a filter")
-        result = await cls.__bsonix_collection__().delete_one(compile_filters(filters), session=current_session())
+        result = await cls.__bsonix_collection__().delete_one(cls._where(filters), session=current_session())
         return result.deleted_count == 1
 
     @classmethod
@@ -46,16 +56,14 @@ class CollectionOps(Model):
         """Delete the first matching document and return it."""
         if not filters:
             raise ValueError("find_one_and_delete() needs a filter")
-        raw = await cls.__bsonix_collection__().find_one_and_delete(compile_filters(filters), session=current_session())
+        raw = await cls.__bsonix_collection__().find_one_and_delete(cls._where(filters), session=current_session())
         return None if raw is None else cls.from_raw(raw)
 
     @classmethod
     @guarded(no_items)
     async def distinct[T](cls, field: Expr[T, Self], *filters: Filter[Self]) -> list[T]:
         """The distinct stored values of `field` among the matching documents (list fields give their items)."""
-        values = await cls.__bsonix_collection__().distinct(
-            field.key, compile_filters(filters), session=current_session()
-        )
+        values = await cls.__bsonix_collection__().distinct(field.key, cls._where(filters), session=current_session())
         return cast("list[T]", values)
 
     @classmethod
@@ -67,7 +75,7 @@ class CollectionOps(Model):
         body = {key: value for key, value in document.to_raw().items() if key != "_id"}
         try:
             result = await cls.__bsonix_collection__().replace_one(
-                where.query, body, upsert=upsert, session=current_session()
+                cls._where((where,)), body, upsert=upsert, session=current_session()
             )
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
@@ -80,7 +88,7 @@ class CollectionOps(Model):
         """Delete every matching document and return how many went. Without filters nothing is deleted."""
         if not filters:
             raise ValueError("delete_many() needs a filter; use Filter.raw({}) to delete everything")
-        result = await cls.__bsonix_collection__().delete_many(compile_filters(filters), session=current_session())
+        result = await cls.__bsonix_collection__().delete_many(cls._where(filters), session=current_session())
         return result.deleted_count
 
     @classmethod
@@ -130,16 +138,17 @@ class CollectionOps(Model):
         cls, where: Filter[Self], updates: Iterable[Update[Self]], *, upsert: bool
     ) -> tuple[Query, Query | list[Query]]:
         updates = list(updates)
+        query = cls._where((where,))
         if any(update.op == "pipeline" for update in updates):
             if len(updates) != 1:
                 raise ValueError("Update.pipeline() can't be combined with other updates")
-            return where.query, cast("list[Query]", updates[0].value)
+            return query, cast("list[Query]", updates[0].value)
         update = compile_updates(cls, updates)
         if upsert and cls.__bsonix_upsert_defaults__:
-            defaults = _insert_defaults(cls, where.query, update)
+            defaults = _insert_defaults(cls, query, update)
             if defaults:
                 update.setdefault("$setOnInsert", {}).update(defaults)
-        return where.query, update
+        return query, update
 
 
 def _insert_defaults(model: type[Model], query: Query, update: Query) -> dict[str, object]:

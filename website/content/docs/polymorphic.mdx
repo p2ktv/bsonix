@@ -1,0 +1,90 @@
+---
+title: Polymorphic collections
+description: Several models in one collection, told apart by a stored key.
+---
+
+A log, a feed or an event stream often keeps entries of different shapes side by side. Declare the shared fields
+on a base model with `tag_field=`, and one variant per shape with `tag=`:
+
+```python
+from typing import ClassVar
+
+from bsonix import Document, Field, Index, field
+
+
+class Record(Document, collection="records", tag_field="kind"):
+    session: Field[str]
+    seq: Field[int]
+
+    class Meta:
+        indexes: ClassVar[list[Index]] = [Index("session", "seq", unique=True)]
+
+
+class Note(Record, tag="note"):
+    msg: Field[str]
+
+
+class Call(Record, tag="call"):
+    name: Field[str]
+    ms: Field[int] = field(default=0)
+```
+
+`Note(session="s", seq=1, msg="hi")` is stored with `"kind": "note"`. Register only the base:
+`connect(..., models=[Record])`; the variants use its collection.
+
+## Reading
+
+Reads through the base build the variant each document's tag names:
+
+```python
+for record in await Record.find(Record.session == "s").sort(Record.seq).to_list():
+    if isinstance(record, Call):
+        print(record.name, record.ms)
+```
+
+A document whose tag matches no variant comes back as the base model. `select()` on the base loads the tag
+too, so partial reads still build the right variant.
+
+## A variant only sees its own documents
+
+Every operation of a variant is limited to its tag: `find`, `find_one`, `count`, `distinct`, `update_one`,
+`update_many`, `delete_one`, `delete_many`, `replace_one`, aggregations, change streams and bulk writes.
+`Call.count()` counts calls, `Record.count()` everything. `Call.get(pk)` raises `DocumentNotFound` for a
+note's `_id`. An upsert through a variant stores its tag.
+
+## Indexes
+
+All indexes of the base and its variants belong to the one collection, so `declared_indexes()` and
+`sync_indexes()` of any of them cover the whole family. A variant that declares its own subclasses the base's
+`Meta`, which keeps type checkers satisfied:
+
+```python
+class Call(Record, tag="call"):
+    name: Field[str]
+
+    class Meta(Record.Meta):
+        indexes: ClassVar[list[Index]] = [Index("name")]
+```
+
+## Reading the tag
+
+There's no need to declare the tag field: `isinstance` tells the variants apart, and `Note.find()` filters on
+it. To read it or filter the base on it, declare it with a default. Variants fill it in, and a different
+value raises `ValueError`:
+
+```python
+class Event(Document, collection="events", tag_field="type"):
+    type: Field[str] = field(default="", required=True)
+
+
+class Join(Event, tag="join"):
+    user: Field[int]
+
+
+await Event.find(Event.type == "join").count()
+```
+
+## Stored shapes
+
+Each variant's [stored shape](/docs/stored-shapes) has the tag as a `Literal` (`kind: Literal["note"]`), the
+base's as `str`. A variant's shape is named by its own `Meta.raw_name` only, never the base's.

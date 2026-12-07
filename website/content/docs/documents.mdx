@@ -24,6 +24,7 @@ Options go in the class statement:
 | `collection="warns"`     | snake_case of name | The collection the documents live in.                          |
 | `errors="quiet"`         | `"raise"`          | Database errors return an empty result. See [Error handling](/docs/errors). |
 | `upsert_defaults=False`  | `True`             | Upserts no longer add the defaults of the fields they do not set. |
+| `tag_field="kind"` / `tag="note"` | none | A base and its variants sharing one collection. See [Polymorphic collections](/docs/polymorphic). |
 
 Without `collection`, the name is derived from the class: `ModerationCase` is stored in `moderation_case`.
 

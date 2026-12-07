@@ -114,6 +114,9 @@ class Model(metaclass=ModelMeta):
     # `Meta.version`: 0 for unversioned models, which store no version at all.
     __bsonix_version__: ClassVar[int]
     __bsonix_steps__: ClassVar[dict[int, Step]]
+    # Polymorphic documents (see `Document`): the stored key naming the variant, and this class's own value.
+    __bsonix_tag_field__: ClassVar[str | None] = None
+    __bsonix_tag__: ClassVar[str | None] = None
 
     if TYPE_CHECKING:
         # The stored document. Declared with `init=False` so `dataclass_transform` keeps it out of `__init__`.
@@ -131,9 +134,14 @@ class Model(metaclass=ModelMeta):
         cls = type(self)
         if not cls.__dict__.get("__bsonix_resolved__", False):
             cls.__bsonix_resolve__()
+        tag = cls.__bsonix_tag__
+        if tag is not None:
+            values = _with_tag(cls, values, tag)
         data = cls.__bsonix_init__(values)
         if cls.__bsonix_version__:
             data[VERSION_KEY] = cls.__bsonix_version__
+        if tag is not None:
+            data[cast("str", cls.__bsonix_tag_field__)] = tag
         _set_data(self, data)
         _set_dict(self, data)
         _set_changed(self, None)
@@ -306,6 +314,18 @@ fields_module.set_changed = _set_changed
 _set_selected = cast("Any", Model)._selected.__set__
 _set_whole = cast("Any", Model)._whole.__set__
 _set_dict = Model.__dict__["__dict__"].__set__
+
+
+def _with_tag(cls: type[Model], values: dict[str, Any], tag: str) -> dict[str, Any]:
+    # A declared tag field is filled in; another value would store the document as a different variant.
+    key = cls.__bsonix_tag_field__
+    attr = next((name for name, f in cls.__bsonix_fields__.items() if f.key == key), None)
+    if attr is None:
+        return values
+    given = values.get(attr, tag)
+    if given != tag:
+        raise ValueError(f"{cls.__name__}.{attr} is always {tag!r}, not {given!r}")
+    return {**values, attr: tag}
 
 
 def _build[M: Model](cls: type[M], raw: dict[str, Any]) -> M:

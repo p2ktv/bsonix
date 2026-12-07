@@ -41,7 +41,10 @@ class FindQuery[D: "Document"]:
         for f in fields:
             if "." in f.key:
                 raise ValueError(f"select() takes top-level fields, not {f.key!r}")
-        always = ("_id", VERSION_KEY) if self._model.__bsonix_version__ else ("_id",)
+        always = ["_id", VERSION_KEY] if self._model.__bsonix_version__ else ["_id"]
+        # A polymorphic read needs the tag to build the right variant.
+        if (tag_field := self._model.__bsonix_tag_field__) is not None:
+            always.append(tag_field)
         self._selected = frozenset({*always, *(f.key for f in fields)})
         return self
 

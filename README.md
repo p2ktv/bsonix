@@ -86,6 +86,8 @@ await warn.save()
 - CLI: `bsonix indexes app.models` reports index drift (exit 1, for CI) and fixes it with `--apply`;
   `bsonix migrate app.migrations` and `bsonix upgrade app.models` run migrations and rewrite old documents.
 - Embedded documents (`EmbeddedDocument`), enums, literals, unions, lists and dicts.
+- Polymorphic collections: variants of a base model share one collection (`tag_field=`, `tag=`); reads build
+  the right variant, and each variant's queries and writes only see its own documents.
 - Fast: reads of plain fields go straight to the stored dict in C. With 50 fields, reading 5000 documents costs
   about 5-7% more than raw PyMongo and is 3.7x faster than Beanie; writes (with full validation) are 2.5x
   faster than Beanie, as each model compiles its constructor and checks to straight-line code.
