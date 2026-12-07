@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from pymongo import AsyncMongoClient
 
-from bsonix import Document, DocumentNotFound, Field, Index, connect, disconnect, field, raw_type
+from bsonix import Document, DocumentNotFound, DuplicateKeyError, Field, Index, connect, disconnect, field, raw_type
 from bsonix.raw import raw_fields, raw_name
 
 URI = os.environ.get("BSONIX_TEST_URI")
@@ -98,6 +98,21 @@ async def test_upserts_and_bulk_writes_keep_the_tag(database: str) -> None:
         bulk.insert(Note(session="s", seq=2, msg="x"))
         bulk.delete_many(Note.session == "s")
     assert [type(r) for r in await Record.find().to_list()] == [Call]
+
+
+async def test_insert_many_reports_duplicates_and_keeps_the_rest(database: str) -> None:
+    await Note(session="s", seq=1, msg="first").insert()
+    batch: list[Record] = [Note(session="s", seq=1, msg="again"), Call(session="s", seq=2, name="ban")]
+    with pytest.raises(DuplicateKeyError):
+        await Record.insert_many(batch)
+    assert [type(r) for r in await Record.find().sort(Record.seq).to_list()] == [Note, Call]
+    # The inserted one counts as stored: saving it again writes nothing new.
+    call = batch[1]
+    assert isinstance(call, Call)
+    call.ms = 4
+    await call.save()
+    stored = await Call.find_one(Call.seq == 2)
+    assert await Record.count() == 2 and stored is not None and stored.ms == 4
 
 
 async def test_indexes_of_the_whole_family_are_created(database: str) -> None:

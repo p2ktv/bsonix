@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, ClassVar, Self, cast
 
 from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.errors import BulkWriteError
 from pymongo.errors import DuplicateKeyError as PyMongoDuplicateKeyError
 
 from .aggregate import Aggregation
@@ -141,8 +142,15 @@ class Document(CollectionOps):
                 await cls.__bsonix_collection__().insert_many(
                     [doc._data for doc in docs], ordered=False, session=current_session()
                 )
-            except PyMongoDuplicateKeyError as exc:
-                raise DuplicateKeyError(str(exc)) from exc
+            except BulkWriteError as exc:
+                # Unordered: every document without an error was inserted, and is stored now.
+                failed = {error.get("index") for error in exc.details.get("writeErrors", [])}
+                for position, doc in enumerate(docs):
+                    if position not in failed:
+                        doc._mark_stored()
+                if any(error.get("code") == 11000 for error in exc.details.get("writeErrors", [])):
+                    raise DuplicateKeyError(str(exc)) from exc
+                raise
             for doc in docs:
                 doc._mark_stored()
         return docs
