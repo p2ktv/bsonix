@@ -26,6 +26,9 @@ result = await bulk.execute()
 result.inserted, result.matched, result.modified, result.deleted, result.upserted
 ```
 
+`result.upserted_at` holds the positions of the upserts that inserted a document, in the order the writes were
+added. With idempotent upserts (`set_on_insert`), it tells the new documents from the ones already stored.
+
 | Method                                   | Write                    |
 | ---------------------------------------- | ------------------------ |
 | `insert(doc)`                            | insert, validated        |

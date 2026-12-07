@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Self
 
 from pymongo import DeleteMany, DeleteOne, InsertOne, UpdateMany, UpdateOne
@@ -27,6 +27,8 @@ class BulkResult:
     modified: int
     deleted: int
     upserted: int
+    # Positions (in the order the writes were added) of the upserts that inserted a document.
+    upserted_at: frozenset[int] = field(default=frozenset())
 
 
 def _no_result(_: object) -> BulkResult:
@@ -107,4 +109,5 @@ class Bulk[D: "Document"]:
             modified=result.modified_count,
             deleted=result.deleted_count,
             upserted=result.upserted_count,
+            upserted_at=frozenset(result.upserted_ids or ()),
         )

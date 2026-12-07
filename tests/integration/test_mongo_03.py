@@ -134,6 +134,11 @@ async def test_bulk_select_and_nested_updates(db: AsyncDatabase[dict[str, Any]])
         bulk.delete_one(Warn.user == 0)
         bulk.update_one((Warn.guild == 2) & (Warn.user == 9), Warn.warns.inc(1), upsert=True)
     assert await Warn.count() == 5
+    again = Warn.bulk(ordered=False)
+    again.update_one((Warn.guild == 2) & (Warn.user == 9), Warn.warns.inc(1), upsert=True)
+    again.update_one((Warn.guild == 2) & (Warn.user == 10), Warn.warns.inc(1), upsert=True)
+    assert (await again.execute()).upserted_at == frozenset({1})
+    await Warn.delete_one(Warn.user == 10)
     assert [w.warns for w in await Warn.find(Warn.guild == 1).sort(Warn.user).to_list()] == [0, 0, 2, 2]
 
     await Warn.update_one(Warn.user == 1, Warn.top.set(Reason(mod=1, text="a")))
