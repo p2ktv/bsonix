@@ -1,0 +1,46 @@
+---
+title: Transactions
+description: Group writes atomically without passing sessions around.
+---
+
+Every bsonix call inside `async with transaction():` joins it, including calls in functions it awaits. The
+transaction commits when the block ends and aborts when it raises.
+
+```python
+from bsonix import transaction
+
+async with transaction():
+    await Account.update_one(Account.id == sender, Account.balance.inc(-amount))
+    await Account.update_one(Account.id == receiver, Account.balance.inc(amount))
+    await Transfer(sender=sender, receiver=receiver, amount=amount).insert()
+```
+
+A nested `transaction()` joins the outer one. `current_session()` returns the active session, for raw PyMongo calls
+that should join too.
+
+## Retrying
+
+Transactions can fail on transient errors, like write conflicts or a primary election. `run_in_transaction`
+retries them:
+
+```python
+from bsonix import run_in_transaction
+
+
+async def transfer() -> None:
+    await Account.update_one(Account.id == sender, Account.balance.inc(-amount))
+    await Account.update_one(Account.id == receiver, Account.balance.inc(amount))
+
+
+await run_in_transaction(transfer)
+```
+
+The callback may run more than once, so it should only touch the database.
+
+## Requirements
+
+Transactions need a replica set or a sharded cluster. A one-node replica set is enough for development, see
+[Installation](/docs/installation#a-local-mongodb).
+
+Inside a transaction, [quiet models](/docs/errors) raise like any other: code after a swallowed error would run on
+an aborted transaction.

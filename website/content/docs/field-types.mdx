@@ -1,0 +1,65 @@
+---
+title: Field types
+description: The Python types a field can hold and how they are stored.
+---
+
+| Python type                         | Stored as                     |
+| ----------------------------------- | ----------------------------- |
+| `str`, `int`, `float`, `bool`       | the BSON equivalent           |
+| `datetime.datetime`                 | BSON date (millisecond precision) |
+| `bson.ObjectId`                     | ObjectId                      |
+| `Literal["open", "closed"]`         | the literal value             |
+| `enum.Enum` subclasses              | the member's value            |
+| `X \| None`, `X \| Y`               | whichever value it holds      |
+| `list[X]`                           | array                         |
+| `dict[str, X]`                      | embedded object               |
+| `EmbeddedDocument` subclasses       | embedded object               |
+| `JsonValue`, `JsonObject`           | any JSON-like value           |
+
+```python
+import datetime
+from enum import Enum
+from typing import Literal
+
+from bsonix import Document, Field, JsonObject, field
+
+
+class Level(Enum):
+    LOW = 1
+    HIGH = 2
+
+
+class Case(Document, collection="cases"):
+    state: Field[Literal["open", "closed"]] = field(default="open")
+    level: Field[Level] = field(default=Level.LOW)
+    created: Field[datetime.datetime]
+    tags: Field[list[str]] = field(default_factory=list)
+    counts: Field[dict[str, int]] = field(default_factory=dict)
+    extra: Field[JsonObject] = field(default_factory=dict)
+```
+
+## Enums
+
+Enums are stored by value and read back as members. Filters and updates accept members:
+
+```python
+await Case.find(Case.level == Level.HIGH).to_list()
+```
+
+## Integers and floats
+
+A `float` field accepts an `int` and stores it as a float. An `int` field rejects floats.
+
+## Datetimes
+
+MongoDB stores milliseconds. A datetime with microseconds is read back rounded down to the millisecond.
+PyMongo returns naive UTC datetimes unless the client was created with `tz_aware=True`.
+
+## Dicts with runtime keys
+
+`dict[str, X]` fields hold keys only known at runtime, like a count per channel. Use
+[`entry()`](/docs/updates#dict-fields) to update one key.
+
+## Forward references
+
+Field types resolve lazily, so a model can reference an embedded model declared later in the module.

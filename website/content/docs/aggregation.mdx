@@ -1,0 +1,97 @@
+---
+title: Aggregation
+description: Typed pipelines whose output is a declared model.
+---
+
+`Model.aggregate()` starts a pipeline. Until a stage reshapes the documents, they have the model's shape and
+filters use its fields.
+
+```python
+rows = await (
+    Warn.aggregate()
+    .match(Warn.warns > 0)
+    .sort(-Warn.warns)
+    .limit(100)
+    .to_list()
+)  # list[Warn]
+```
+
+## Grouping
+
+`group()` names the output model. A single `by` fills the output field of the same name, each accumulator the
+output field named by its keyword:
+
+```python
+from bsonix import EmbeddedDocument, Field, Sum, Count
+
+
+class PerGuild(EmbeddedDocument):
+    guild: Field[int]
+    total: Field[int]
+    members: Field[int]
+
+
+rows = await (
+    Warn.aggregate()
+    .match(Warn.warns > 0)
+    .group(PerGuild, by=Warn.guild, total=Sum(Warn.warns), members=Count())
+    .match(PerGuild.total >= 10)
+    .sort(-PerGuild.total)
+    .to_list()
+)  # list[PerGuild]
+```
+
+After `group()`, filters and sorts are on `PerGuild`, and the type checker enforces it.
+
+Group by several fields with a mapping of output field to source field, or by nothing with `by=None`:
+
+```python
+Warn.aggregate().group(PerPair, by={"guild": Warn.guild, "user": Warn.user}, total=Sum(Warn.warns))
+Warn.aggregate().group(Totals, by=None, total=Sum(Warn.warns))
+```
+
+## Accumulators
+
+| Accumulator           | Result                                            |
+| --------------------- | ------------------------------------------------- |
+| `Sum(field)`          | the sum; `Sum(1)` counts                          |
+| `Count()`             | the number of documents                           |
+| `Avg(field)`          | the average, a float                              |
+| `Min(field)`, `Max(field)` | the smallest, largest value                  |
+| `First(field)`, `Last(field)` | the value of the first, last document (sort first) |
+| `Push(field)`         | every value, as a list                            |
+| `AddToSet(field)`     | the distinct values, as a list                    |
+
+## Other stages
+
+| Method                          | Stage                                                |
+| ------------------------------- | ---------------------------------------------------- |
+| `match(*filters)`               | `$match`                                             |
+| `sort(*keys)`                   | `$sort`                                              |
+| `skip(n)`, `limit(n)`           | `$skip`, `$limit`                                    |
+| `sample(n)`                     | `$sample`, n random documents                        |
+| `unwind(Model.list)`            | `$unwind`, one document per item                     |
+| `project(Output, **fields)`     | `$project` into a new model                          |
+| `stage({...})`                  | any hand-written stage                               |
+
+After `unwind()`, `Model.list.each(Item.field)` is the field of the one item:
+
+```python
+(
+    Warn.aggregate()
+    .unwind(Warn.reasons)
+    .group(PerMod, by={"mod": Warn.reasons.each(Reason.mod)}, count=Count())
+)
+```
+
+## Results
+
+```python
+await pipeline.to_list()   # list[Output]
+await pipeline.first()     # Output | None
+await pipeline.count()     # int
+await pipeline.raw()       # list[dict], whatever the shape
+pipeline.pipeline()        # the stages as sent to MongoDB
+```
+
+Read a pipeline ending in a hand-written `stage()` with `raw()`, unless a `group()` or `project()` follows it.

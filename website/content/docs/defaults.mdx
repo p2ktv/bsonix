@@ -1,0 +1,68 @@
+---
+title: Defaults and keys
+description: Default values, missing keys, stored key names and the stored shape.
+---
+
+`field()` declares everything about a field except its type:
+
+```python
+field(
+    default=...,           # a constant default
+    default_factory=...,   # a function returning the default, for lists and dicts
+    key="_id",             # the key in MongoDB, if it differs from the attribute name
+    index=False,           # a single-field index
+    unique=False,          # make that index unique
+    omit_none=False,       # store None as "no key"
+    required=None,         # whether the key is required in the stored shape
+)
+```
+
+## Defaults
+
+A default is used when the constructor does not get the field, and when a stored document lacks the key. So
+adding a field with a default needs no migration: old documents read the default.
+
+```python
+class Warn(Document, collection="warns"):
+    warns: Field[int] = field(default=0)
+    reasons: Field[list[str]] = field(default_factory=list)
+```
+
+Reading a field that has no default from a document that lacks it raises `MissingFieldError`.
+
+## Defaults on upsert
+
+An upsert inserts the equality fields of its filter, its updates and the defaults of every other field
+(`$setOnInsert`). The inserted document is complete. Turn it off per model with `upsert_defaults=False`, for
+collections whose other writers rely on missing keys.
+
+## None as "no key"
+
+With `omit_none=True`, `None` means the key is absent. Assigning `None` removes the key on `save()`, and
+`.set(None)` sends `$unset`. Queries like `exists(False)` keep matching.
+
+```python
+class Member(Document, collection="members"):
+    paused_since: Field[datetime.datetime | None] = field(default=None, omit_none=True)
+
+
+await Member.update_one(Member.id == 1, Member.paused_since.set(None))  # { "$unset": { "paused_since": "" } }
+```
+
+## Stored key names
+
+`key` maps the attribute to another key in MongoDB, for `_id` or for names that are not valid Python:
+
+```python
+id: Field[str] = field(key="_id")
+created: Field[datetime.datetime] = field(key="createdAt")
+```
+
+Queries, sorts and updates built from `Model.field` use the stored key automatically. Index keys given as
+strings are stored keys.
+
+## The stored shape
+
+`required` decides whether the key is required in the generated TypedDict and JSON Schema (see
+[Stored shapes](/docs/stored-shapes)). By default, a field without a default is required and a field with one is
+not, because older documents may lack it.

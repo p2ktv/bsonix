@@ -1,0 +1,53 @@
+---
+title: Installation
+description: Requirements, installing the package and setting up your type checker.
+---
+
+## Requirements
+
+- Python 3.12 or newer
+- PyMongo 4.13 or newer (installed with bsonix)
+- A MongoDB server supported by PyMongo. Transactions and change streams need a replica set or a sharded
+  cluster.
+
+## Install
+
+<Tabs items={['pip', 'uv', 'poetry']}>
+  <Tab value="pip">
+    ```bash
+    pip install bsonix
+    ```
+  </Tab>
+  <Tab value="uv">
+    ```bash
+    uv add bsonix
+    ```
+  </Tab>
+  <Tab value="poetry">
+    ```bash
+    poetry add bsonix
+    ```
+  </Tab>
+</Tabs>
+
+## Type checking
+
+bsonix ships its types (`py.typed`) and needs no plugin. Pyright, basedpyright and mypy all understand the models.
+Strict mode is recommended, it is what bsonix itself is checked with:
+
+```toml title="pyproject.toml"
+[tool.pyright]
+typeCheckingMode = "strict"
+```
+
+## A local MongoDB
+
+Any MongoDB works for documents, queries and updates. For transactions and change streams, start a one-node
+replica set:
+
+```bash
+docker run -d -p 27017:27017 mongo:8 --replSet rs0
+docker exec -it $(docker ps -lq) mongosh --eval "rs.initiate()"
+```
+
+Then connect with `mongodb://localhost:27017/?replicaSet=rs0&directConnection=true`.

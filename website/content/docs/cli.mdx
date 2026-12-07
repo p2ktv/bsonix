@@ -1,0 +1,39 @@
+---
+title: CLI
+description: Indexes, migrations, document upgrades and generated shapes from the command line.
+---
+
+```bash
+bsonix <command> <target> [options]
+```
+
+The target is a module with models (`app.models`) or one model (`app.models:Warn`). Commands that talk to the
+database read the connection from options or the environment:
+
+| Option        | Environment         |
+| ------------- | ------------------- |
+| `--uri`       | `BSONIX_URI`        |
+| `--database`  | `BSONIX_DATABASE`   |
+
+## Commands
+
+| Command                       | Does                                                          |
+| ----------------------------- | ------------------------------------------------------------- |
+| `bsonix indexes TARGET`       | Report how the indexes differ from the declared ones. Exits 1 on drift. |
+| `bsonix indexes TARGET --apply` | Create and recreate indexes. Add `--drop-extra` to drop undeclared ones. |
+| `bsonix migrate TARGET`       | Apply pending [migrations](/docs/migrations). The target is the `Migrations` object (`app.migrations` or `module:attr`). `--dry-run` lists them. |
+| `bsonix upgrade TARGET`       | Rewrite stored documents below their model's `Meta.version`. `--dry-run` counts them. |
+| `bsonix raw TARGET`           | Write the [stored shapes](/docs/stored-shapes) as TypedDicts. `-o FILE`, `--check`. |
+| `bsonix schema TARGET`        | Write JSON Schemas. `-o FILE`, `--check`. |
+
+## In CI
+
+```yaml title=".github/workflows/ci.yml"
+- run: bsonix raw app.models -o app/models_raw.py --check
+- run: bsonix indexes app.models
+  env:
+    BSONIX_URI: ${{ secrets.MONGO_URI }}
+    BSONIX_DATABASE: app
+```
+
+`python -m bsonix` works the same as `bsonix`.

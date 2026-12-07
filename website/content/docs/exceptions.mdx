@@ -1,0 +1,25 @@
+---
+title: Exceptions
+description: The errors bsonix raises and when.
+---
+
+Every error bsonix raises derives from `BsonixError`. Errors from the database itself are PyMongo's
+(`pymongo.errors.PyMongoError`), except duplicate keys.
+
+| Exception              | Raised when                                                              |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `ValidationError`      | A value does not match its field's type, constraints or validators. `errors` lists every problem as `(path, message)`. Also a `ValueError`. |
+| `DuplicateKeyError`    | A write hits a unique index. Raised even on [quiet models](/docs/errors). |
+| `DocumentNotFound`     | `get()` finds no document.                                               |
+| `MissingFieldError`    | A stored document lacks a field without a default, or a field was not loaded by `select()`. Also an `AttributeError`. |
+| `NotConnectedError`    | A model is used before `connect()` or `bind()` registered it.            |
+| `MigrationLockedError` | Another process held the migration lock longer than `apply()` waited.   |
+
+```python
+from bsonix import DocumentNotFound
+
+try:
+    warn = await Warn.get(pk)
+except DocumentNotFound:
+    ...
+```

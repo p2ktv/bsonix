@@ -1,0 +1,48 @@
+---
+title: Change streams
+description: React to inserts, updates and deletes as they happen.
+---
+
+`Model.watch()` streams changes to the model's collection as typed `Change` objects:
+
+```python
+async for change in Warn.watch(Warn.guild == 1):
+    if change.operation == "update" and change.document is not None:
+        print(change.document.warns, change.updated)
+```
+
+Use `async with` to close the stream when you are done:
+
+```python
+async with Warn.watch(operations=["insert"]) as stream:
+    async for change in stream:
+        ...
+```
+
+## Changes
+
+| Attribute    | Value                                                                  |
+| ------------ | ---------------------------------------------------------------------- |
+| `operation`  | `"insert"`, `"update"`, `"replace"` or `"delete"`                       |
+| `pk`         | the document's `_id`                                                   |
+| `document`   | the document after the change; None for a delete, or if it is already gone |
+| `updated`    | for updates, the changed fields by stored key                          |
+| `removed`    | for updates, the removed fields                                        |
+| `token`      | the resume token                                                       |
+
+## Filtering
+
+Filters match the document after the change. Deletes have no document, so they only arrive on a stream without
+filters. `operations` limits the kinds of change.
+
+## Resuming
+
+Store the last `token` and pass it back after a restart to continue where you left off:
+
+```python
+async for change in Warn.watch(resume_after=saved_token):
+    await handle(change)
+    saved_token = change.token
+```
+
+Change streams need a replica set or a sharded cluster.

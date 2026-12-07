@@ -169,8 +169,13 @@ export default function HomePage() {
         </div>
       </section>
 
-      <footer className="flex justify-between border-t py-8 text-xs text-fd-muted-foreground">
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t py-8 text-xs text-fd-muted-foreground">
         <span>MIT licensed</span>
+        <nav className="flex gap-5">
+          <Link href="/docs" className="hover:text-fd-foreground">Docs</Link>
+          <a href={githubUrl} className="hover:text-fd-foreground">GitHub</a>
+          <a href={`${githubUrl}/issues`} className="hover:text-fd-foreground">Issues</a>
+        </nav>
         <span className="font-mono">bsonix 0.5 · pre-alpha</span>
       </footer>
     </main>

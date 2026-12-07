@@ -1,0 +1,63 @@
+---
+title: Inserting and saving
+description: Insert documents, save changes, replace and delete them.
+---
+
+## Inserting
+
+```python
+warn = await Warn(guild=1, user=2).insert()   # validates, stores the generated _id on warn
+await Warn.insert_many([Warn(guild=1, user=n) for n in range(10)])
+```
+
+## Saving changes
+
+A loaded document tracks what you change. `save()` validates and sends one `$set` with only those fields:
+
+```python
+warn = await Warn.get(pk)
+warn.warns += 1
+warn.note = "repeat offender"
+await warn.save()
+# { "$set": { "warns": 4, "note": "repeat offender" } }
+```
+
+Lists and embedded documents can change in place, so a field that was read as one is saved too. Other fields are
+never written, so concurrent updates to them survive.
+
+`save()` on a new document inserts it, or upserts it by `_id` when it has one.
+
+<Callout type="info">
+  For counters and anything else several processes change at once, prefer an atomic
+  [update](/docs/updates) like `Warn.warns.inc(1)` over read, change and `save()`.
+</Callout>
+
+## Updating one loaded document
+
+`doc.update(...)` applies updates atomically on the server and loads the result into the document:
+
+```python
+await warn.update(Warn.warns.inc(1), Warn.reasons.push(reason))
+warn.warns  # the stored value after the update
+```
+
+Like `reload()`, this replaces local changes that were not saved.
+
+## Replacing
+
+`replace_one` validates a document and stores it in place of the first match. The stored `_id` stays.
+
+```python
+await Config.replace_one(Config.id == "guild-1", Config(id="guild-1", prefix="?"), upsert=True)
+```
+
+## Deleting
+
+```python
+await warn.delete()                                  # by _id, returns whether it existed
+await Warn.delete_one(Warn.guild == 1, Warn.user == 2)  # bool
+await Warn.delete_many(Warn.guild == 1)              # int
+removed = await Warn.find_one_and_delete(Warn.user == 2)  # Warn | None
+```
+
+`delete_many()` without filters deletes nothing. To empty a collection on purpose, pass `Filter.raw({})`.

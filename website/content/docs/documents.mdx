@@ -1,0 +1,90 @@
+---
+title: Documents
+description: Declare models, choose their collection and work with instances.
+---
+
+A `Document` is a model with its own collection. Every attribute annotated with `Field[...]` is a field.
+
+```python
+from bsonix import Document, Field, field
+
+
+class Warn(Document, collection="warns"):
+    guild: Field[int]
+    user: Field[int]
+    warns: Field[int] = field(default=0)
+```
+
+## Class options
+
+Options go in the class statement:
+
+| Option                   | Default            | Effect                                                         |
+| ------------------------ | ------------------ | -------------------------------------------------------------- |
+| `collection="warns"`     | snake_case of name | The collection the documents live in.                          |
+| `errors="quiet"`         | `"raise"`          | Database errors return an empty result. See [Error handling](/docs/errors). |
+| `upsert_defaults=False`  | `True`             | Upserts no longer add the defaults of the fields they do not set. |
+
+Without `collection`, the name is derived from the class: `ModerationCase` is stored in `moderation_case`.
+
+## The class and the instance
+
+On the class, a field is a query expression. On an instance, it is the value:
+
+```python
+Warn.guild          # Expr[int, Warn], for filters, sorts and updates
+warn.guild          # int
+```
+
+Type checkers see both, so `Warn.find(Warn.guild == "1")` and `warn.guild = "1"` are errors.
+
+## Creating documents
+
+The constructor takes every field as a keyword argument. Fields without a default are required.
+
+```python
+warn = Warn(guild=1, user=2)
+await warn.insert()
+warn.pk  # the generated ObjectId
+```
+
+## The primary key
+
+Every document has an `_id`, available as `warn.pk`. To use your own key, map a field to `_id`:
+
+```python
+class Config(Document, collection="configs"):
+    id: Field[str] = field(key="_id")
+    prefix: Field[str] = field(default="!")
+
+
+await Config(id="guild-1").insert()
+config = await Config.get("guild-1")
+```
+
+## Embedded documents
+
+An `EmbeddedDocument` is stored inside another document. It has fields like a document, but no collection.
+
+```python
+from bsonix import EmbeddedDocument
+
+
+class Reason(EmbeddedDocument):
+    mod: Field[int]
+    text: Field[str]
+
+
+class Warn(Document, collection="warns"):
+    guild: Field[int]
+    top: Field[Reason | None] = field(default=None)
+    reasons: Field[list[Reason]] = field(default_factory=list)
+```
+
+Queries and updates reach into them with `at()`, `each()` and `any()`; see [Queries](/docs/queries).
+
+## How reads work
+
+A loaded document wraps the stored dict. Nothing is copied or validated on read, which is why reads are cheap.
+Values are checked when they are written: on `insert()`, `save()` and in every update. `to_raw()` returns the
+stored dict itself.

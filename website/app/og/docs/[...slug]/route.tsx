@@ -14,6 +14,7 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
     title: page.data.title,
     description: page.data.description,
     site: appName,
+    primaryColor: 'rgba(110, 231, 183, 0.25)',
   });
 }
 

@@ -1,0 +1,39 @@
+---
+title: Bulk writes
+description: Send many inserts, updates and deletes in one round trip.
+---
+
+`Model.bulk()` collects writes and sends them together. As a context manager, it sends them when the block ends
+without an error:
+
+```python
+async with Warn.bulk() as bulk:
+    for user, count in counts.items():
+        bulk.update_one(
+            (Warn.guild == 1) & (Warn.user == user),
+            Warn.warns.inc(count),
+            upsert=True,
+        )
+```
+
+Or build it and send it by hand:
+
+```python
+bulk = Warn.bulk(ordered=False)
+bulk.insert(Warn(guild=1, user=5))
+bulk.delete_many(Warn.guild == 2)
+result = await bulk.execute()
+result.inserted, result.matched, result.modified, result.deleted, result.upserted
+```
+
+| Method                                   | Write                    |
+| ---------------------------------------- | ------------------------ |
+| `insert(doc)`                            | insert, validated        |
+| `update_one(where, *updates, upsert=)`   | update one               |
+| `update_many(where, *updates)`           | update many              |
+| `delete_one(where)`, `delete_many(where)` | delete                  |
+
+The same checks apply as for single writes. With `ordered=True` (the default), MongoDB stops at the first failing
+write. With `ordered=False`, it runs the rest and reports the failures at the end.
+
+`execute()` clears the batch, so a bulk can be reused.

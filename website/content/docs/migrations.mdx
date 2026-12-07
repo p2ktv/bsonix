@@ -1,0 +1,77 @@
+---
+title: Migrations
+description: Change stored data once per database, or upgrade documents as they are read.
+---
+
+bsonix has two tools for changing stored data. Database migrations run a step once per database. Document
+versions upgrade each document when it is read.
+
+## Database migrations
+
+Numbered steps, applied in order, each once per database:
+
+```python title="app/migrations.py"
+from typing import Any
+
+from bsonix import Migrations
+from pymongo.asynchronous.database import AsyncDatabase
+
+migrations = Migrations()
+
+
+@migrations.step(1, "Store warn reasons as a list")
+async def _(db: AsyncDatabase[dict[str, Any]]) -> None:
+    await db.warns.update_many({"reason": {"$type": "string"}}, [{"$set": {"reasons": ["$reason"]}}])
+```
+
+Apply them at startup or in a deploy step:
+
+```python
+await migrations.apply(db)
+```
+
+```bash
+bsonix migrate app.migrations --dry-run   # list pending steps
+bsonix migrate app.migrations
+```
+
+`apply()` takes a lock in the database, so processes starting together run each step once. Others wait up to
+`wait` seconds (60 by default) and raise `MigrationLockedError` after that. A lock older than `lock_ttl` counts as
+left behind by a crashed process and is taken over.
+
+A step is recorded after it finishes. One that crashes halfway runs again next time, so write steps that can.
+
+Applied steps are stored in the `bsonix_migrations` collection; pass `Migrations(collection=...)` to change it.
+
+## Document versions
+
+For changes that can be made per document, give the model a version and a step per older version. Documents
+written before versioning have version 0.
+
+```python
+from typing import Any
+
+from bsonix import Document, Field, field, migrate
+
+
+class Warn(Document, collection="warns"):
+    reasons: Field[list[str]] = field(default_factory=list)
+
+    class Meta:
+        version = 1
+
+    @migrate(0)
+    @staticmethod
+    def _reason_list(raw: dict[str, Any]) -> None:
+        raw["reasons"] = [raw.pop("reason")]
+```
+
+Reads upgrade documents in memory as they load them, and the next `save()` writes the whole upgraded document. To
+rewrite every stored document at once:
+
+```bash
+bsonix upgrade app.models --dry-run   # count outdated documents
+bsonix upgrade app.models
+```
+
+Each upgraded document is validated, and replaced only if nobody upgraded it in the meantime.

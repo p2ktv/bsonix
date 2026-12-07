@@ -24,14 +24,19 @@ On the class, `Warn.guild` is a query expression. On an instance, `warn.guild` i
   `Warn.find(Warn.guild == "1")` is a type error.
 - **Fast reads.** Documents are wrapped, not copied or validated on read. Reading plain fields costs about 5 to 7%
   more than raw PyMongo.
-- **Safe writes.** Types, `Annotated` constraints and `@validator` methods are checked on write, and every problem
-  is reported at once.
+- **Safe writes.** Types, `Annotated` constraints and validators are checked on every write, and every problem is
+  reported at once.
+- **Writes that don't clobber.** `save()` sends only the fields you changed.
 - **Small surface.** One `Document` base class, expressions on its fields, and a CLI for indexes, migrations and
   stored shapes.
 
+## Where to go next
+
 <Cards>
-  <Card title="Quickstart" href="/docs/quickstart" description="Install, connect and write your first model." />
-  <Card title="Queries" href="/docs/queries" description="Filters, sorting, projections and raw reads." />
+  <Card title="Installation" href="/docs/installation" description="Requirements and type checker setup." />
+  <Card title="Quickstart" href="/docs/quickstart" description="A first model in five minutes." />
+  <Card title="Queries" href="/docs/queries" description="Filters on fields, embedded documents and lists." />
+  <Card title="Updates" href="/docs/updates" description="Atomic, typed update operators." />
 </Cards>
 
 <Callout type="warn">

@@ -1,0 +1,72 @@
+---
+title: Reading documents
+description: Run queries, load by id, select fields and read stored dicts directly.
+---
+
+`find()` returns a query. Nothing is sent until you await a result or iterate it.
+
+```python
+query = Warn.find(Warn.guild == 1).sort(-Warn.warns, Warn.user).skip(20).limit(10)
+
+await query.to_list()  # list[Warn]
+await query.first()    # Warn | None
+await query.count()    # int, honours skip and limit
+await query.raw()      # list[dict], see below
+
+async for warn in query:
+    ...
+```
+
+Sort descending with `-Warn.warns` or `Warn.warns.desc()`.
+
+## One document
+
+```python
+warn = await Warn.find_one(Warn.guild == 1, Warn.user == 2)  # Warn | None
+warn = await Warn.get(pk)                                     # raises DocumentNotFound
+```
+
+`get()` calls made in the same event loop tick share one query (`$in` over their ids), and each gets its own
+document. Loading many documents by id concurrently costs one round trip:
+
+```python
+warns = await asyncio.gather(*(Warn.get(pk) for pk in ids))
+```
+
+## Counting and distinct values
+
+```python
+await Warn.count(Warn.guild == 1)
+await Warn.distinct(Warn.user, Warn.guild == 1)  # list[int]
+```
+
+## Loading only some fields
+
+`select()` loads only the named fields (and `_id`):
+
+```python
+rows = await Warn.find(Warn.guild == 1).select(Warn.user, Warn.warns).to_list()
+rows[0].warns   # fine
+rows[0].note    # raises MissingFieldError
+```
+
+Reading an unselected field raises instead of returning a default, so a projection can never pass for real data.
+`save()` on a partial document writes only what changed and never overwrites the fields it did not load.
+
+## Raw reads
+
+`raw()` returns the stored dicts without building models: the fastest way to read. Pass the TypedDict that
+[`bsonix raw`](/docs/stored-shapes) generated to type the result:
+
+```python
+from app.models_raw import WarnRaw
+
+rows = await Warn.find(Warn.guild == 1).raw(WarnRaw)  # list[WarnRaw]
+rows[0]["warns"]
+```
+
+Nothing is checked at runtime, and `_id` is left out.
+
+## Reloading
+
+`doc.reload()` replaces the local values with the stored ones, dropping unsaved changes.

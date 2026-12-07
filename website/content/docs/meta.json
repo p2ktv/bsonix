@@ -1,4 +1,34 @@
 {
   "title": "bsonix",
-  "pages": ["---Getting started---", "index", "quickstart", "---Guides---", "models", "queries", "updates", "errors", "---Reference---", "performance"]
+  "pages": [
+    "---Getting started---",
+    "index",
+    "installation",
+    "quickstart",
+    "---Models---",
+    "documents",
+    "field-types",
+    "defaults",
+    "validation",
+    "indexes",
+    "---Reading---",
+    "queries",
+    "reading",
+    "aggregation",
+    "---Writing---",
+    "saving",
+    "updates",
+    "bulk-writes",
+    "transactions",
+    "---Advanced---",
+    "errors",
+    "change-streams",
+    "migrations",
+    "stored-shapes",
+    "cli",
+    "---Reference---",
+    "api",
+    "exceptions",
+    "performance"
+  ]
 }

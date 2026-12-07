@@ -1,69 +1,110 @@
 ---
 title: Updates
-description: Atomic update operators, upserts, change tracking and bulk writes.
+description: Atomic update operators, upserts, arrays, dict entries and escape hatches.
 ---
 
-## Update operators
-
-Operators are methods on fields and are checked against the field type: `inc` only on numbers, `push` only on
-lists.
+Update operators are methods on fields. They are checked against the field type: `inc` only on numbers,
+`push` only on lists, and every value against the field's type, constraints and validators.
 
 ```python
 await Warn.update_one(
     (Warn.guild == 1) & (Warn.user == 2),
     Warn.warns.inc(1),
-    Warn.reasons.push(Reason(mod=3, text="spam"), keep_last=20),
+    Warn.last.set(now),
     upsert=True,
 )
 ```
 
-| Operator         | MongoDB      |
-| ---------------- | ------------ |
-| `set(v)`         | `$set`       |
-| `unset()`        | `$unset`     |
-| `inc(n)`         | `$inc`       |
-| `min(v)`, `max(v)` | `$min`, `$max` |
-| `push(*items)`   | `$push`      |
-| `add_to_set(v)`  | `$addToSet`  |
-| `pull(v)`        | `$pull`      |
-| `set_on_insert(v)` | `$setOnInsert` |
+## Where updates go
 
-Upserts fill in the defaults of the fields they do not set.
+| Call                                              | Returns                                   |
+| ------------------------------------------------- | ----------------------------------------- |
+| `Model.update_one(where, *updates, upsert=False)` | whether a document matched or was inserted |
+| `Model.update_many(where, *updates)`              | how many changed                          |
+| `Model.find_one_and_update(where, *updates)`      | the document after the update, or None   |
+| `doc.update(*updates)`                            | the document, reloaded                    |
+
+## Operators
+
+| Operator                         | MongoDB          | Fields          |
+| -------------------------------- | ---------------- | --------------- |
+| `set(value)`                     | `$set`           | any             |
+| `set_on_insert(value)`           | `$setOnInsert`   | any             |
+| `unset()`                        | `$unset`         | with a default  |
+| `inc(amount)`                    | `$inc`           | numbers         |
+| `min(value)`, `max(value)`       | `$min`, `$max`   | any             |
+| `push(*items, keep_last=n)`      | `$push`          | lists           |
+| `add_to_set(*items)`             | `$addToSet`      | lists           |
+| `pull(*items)`                   | `$pull`          | lists           |
+| `pull_where(*filters)`           | `$pull` with a condition | lists of embedded documents |
+
+`push(..., keep_last=20)` trims the list to its last 20 items in the same write.
+
+```python
+await Warn.update_one(
+    Warn.user == 2,
+    Warn.reasons.push(Reason(mod=3, text="spam"), keep_last=20),
+    Warn.tags.add_to_set("spam"),
+)
+await Warn.update_many(Warn.guild == 1, Warn.reasons.pull_where(Reason.mod == 3))
+```
+
+## Upserts
+
+With `upsert=True`, a missing document is inserted with the filter's equality fields, the updates and the
+defaults of every other field. `set_on_insert` sets a value only on that insert:
+
+```python
+await Warn.update_one(
+    (Warn.guild == 1) & (Warn.user == 2),
+    Warn.warns.inc(1),
+    Warn.created.set_on_insert(now),
+    upsert=True,
+)
+```
+
+## Embedded fields
+
+`at()` targets a field of an embedded document:
+
+```python
+await Warn.update_one(Warn.user == 2, Warn.top.at(Reason.text).set("spam"))  # { "$set": { "top.text": "spam" } }
+```
 
 ## Dict fields
 
-For dicts keyed at runtime, `entry()` targets one key:
+For dicts keyed at runtime, `entry()` targets one key. The value is checked against the dict's value type:
 
 ```python
+class Day(Document, collection="days"):
+    counts: Field[dict[str, int]] = field(default_factory=dict)
+
+
 await Day.update_one(Day.id == today, Day.counts.entry(str(channel_id)).inc(1), upsert=True)
 ```
 
-## Change tracking
+## Escape hatches
 
-A loaded document remembers what was assigned. `save()` sends only those fields with `$set`, so concurrent
-updates to other fields survive.
+For what bsonix does not model, two unchecked forms exist.
+
+`Update.raw` takes an update document. It can be combined with typed updates on other paths, for example for the
+positional `$` operator:
 
 ```python
-warn = await Warn.get(pk)
-warn.warns = 0
-await warn.save()  # { "$set": { "warns": 0 } }
+from bsonix import Update
+
+await Config.update_one(
+    Config.timers.each(Timer.id) == timer_id,
+    Update.raw({"$set": {"timers.$.enabled": False}}),
+)
 ```
 
-## Bulk writes
+`Update.pipeline` takes an update pipeline, for values computed from the stored document in the same write. It must
+be the only update of its write, and upserts add no defaults:
 
 ```python
-bulk = Warn.bulk()
-for user in users:
-    bulk.update_one(Warn.user == user, Warn.warns.inc(1), upsert=True)
-await bulk.execute()  # one round trip
-```
-
-## Transactions
-
-Every call inside `async with transaction():` joins it, without passing a session around.
-
-```python
-async with transaction():
-    await Account.update_one(Account.id == a, Account.balance.inc(-10))
-    await Account.update_one(Account.id == b, Account.balance.inc(10))
+await Totals.update_one(
+    Totals.id == 1,
+    Update.pipeline({"$set": {"total": {"$add": ["$a", "$b"]}}}),
+)
 ```

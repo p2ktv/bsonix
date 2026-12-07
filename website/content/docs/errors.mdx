@@ -19,11 +19,13 @@ In quiet mode, a connection, timeout or server error becomes the empty result of
 | `first()`, `find_one()`, `find_one_and_*()`    | `None`             |
 | `count()`, `update_many()`, `delete_many()`    | `0`                |
 | `update_one()`, `delete_one()`, `replace_one()` | `False`           |
-| `insert()`, `save()`, `reload()`               | the document       |
+| `insert()`, `save()`, `reload()`, `update()`   | the document       |
+| `Bulk.execute()`                               | an empty result    |
+| `async for` over a query                       | ends early         |
 
 ## What still raises
 
-- Duplicate key errors, so unique indexes keep working as locks.
+- Duplicate key errors, so [unique indexes](/docs/indexes#unique-indexes-as-locks) keep working as locks.
 - Validation errors.
 - Any call inside a transaction.
 - Anything inside `with raising():`.
@@ -40,7 +42,16 @@ with raising():
 Swallowed errors are logged and passed to every listener registered with `on_error`, for metrics:
 
 ```python
-from bsonix import on_error
+from bsonix import Document, on_error
+from pymongo.errors import PyMongoError
 
-on_error(lambda model, operation, error: errors_total.labels(model.__name__, operation).inc())
+@on_error
+def count(model: type[Document], operation: str, error: PyMongoError) -> None:
+    errors_total.labels(model.__name__, operation).inc()
 ```
+
+## When to use it
+
+Quiet mode fits data where a missing answer is acceptable for a moment: caches, counters, activity logs, feature
+settings with sensible fallbacks. Keep the default for anything where acting on an empty result does harm, like
+balances or permissions.

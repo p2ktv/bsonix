@@ -1,0 +1,82 @@
+---
+title: Indexes
+description: Declare indexes on the model and keep the database in sync with them.
+---
+
+## Declaring indexes
+
+Single-field indexes go on the field, everything else in `Meta.indexes`:
+
+```python
+import datetime
+from typing import ClassVar
+
+from bsonix import Document, Field, Index, field
+
+
+class Warn(Document, collection="warns"):
+    guild: Field[int] = field(index=True)
+    user: Field[int]
+    created: Field[datetime.datetime]
+
+    class Meta:
+        indexes: ClassVar[list[Index]] = [
+            Index("guild", "user", unique=True),
+            Index("guild", "-created"),
+            Index("created", ttl=datetime.timedelta(days=90)),
+        ]
+```
+
+Keys are stored key names, with `-` for descending order. Outside the class body, `Model.field` and
+`-Model.field` work too.
+
+| Option             | Effect                                                         |
+| ------------------ | -------------------------------------------------------------- |
+| `unique=True`      | Reject a second document with the same key values.             |
+| `sparse=True`      | Skip documents that lack the indexed field.                    |
+| `ttl=timedelta`    | Delete documents once the date field is older (one key only).  |
+| `partial=Filter`   | Index only the documents matching the filter.                  |
+| `name="..."`       | A fixed index name instead of the generated one.               |
+
+```python
+Index("email", unique=True, partial=User.email.exists())
+```
+
+## Creating indexes
+
+`connect(..., create_indexes=True)` creates missing indexes and recreates changed ones at startup. It never
+drops an undeclared index. On large collections, rebuilding an index takes time: use
+`sync_indexes(recreate=False)` at startup to only create missing ones, and rebuild deliberately.
+
+To compare and fix them explicitly:
+
+```python
+diff = await Warn.sync_indexes(dry_run=True)
+print(diff.describe())
+
+await Warn.sync_indexes()                  # create missing, recreate changed
+await Warn.sync_indexes(drop_extra=True)   # also drop undeclared indexes
+```
+
+Or from the command line, for CI and deploys:
+
+```bash
+bsonix indexes app.models            # report drift, exit 1 if any
+bsonix indexes app.models --apply    # fix it
+```
+
+## Unique indexes as locks
+
+A duplicate key always raises `DuplicateKeyError`, even on [quiet models](/docs/errors). That makes a unique index
+a cheap lock: the first insert wins.
+
+```python
+from bsonix import DuplicateKeyError
+
+async def claim(job_id: str) -> bool:
+    try:
+        await Claim(job=job_id).insert()
+    except DuplicateKeyError:
+        return False  # another worker took it
+    return True
+```

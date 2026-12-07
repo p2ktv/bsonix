@@ -1,0 +1,87 @@
+---
+title: Validation
+description: Type checks, constraints, validators and hooks that run before a write.
+---
+
+Every write is validated: `insert()`, `save()`, `insert_many()`, `replace_one()`, bulk inserts and the values of
+`set`, `min`, `max`, `push` and `add_to_set`. Reads are not.
+
+## Constraints
+
+Constraints go in `Annotated`:
+
+```python
+from typing import Annotated
+
+from bsonix import Document, Field, Ge, Le, Len, Regex, field
+
+
+class Account(Document, collection="accounts"):
+    name: Field[Annotated[str, Len(min=1, max=32)]]
+    slug: Field[Annotated[str, Regex(r"^[a-z0-9-]+$")]]
+    balance: Field[Annotated[int, Ge(0)]] = field(default=0)
+    rate: Field[Annotated[float, Ge(0), Le(1)]] = field(default=0.5)
+```
+
+| Constraint            | Checks                                                     |
+| --------------------- | ---------------------------------------------------------- |
+| `Ge(n)`, `Gt(n)`      | greater than or equal, greater than                        |
+| `Le(n)`, `Lt(n)`      | less than or equal, less than                              |
+| `Len(min, max)`       | length of a string, list or dict (inclusive)               |
+| `Regex(pattern)`      | a regex search; anchor with `^` and `$` for a full match   |
+
+A constraint is any object with a `check(value) -> str | None` method, so you can write your own.
+
+## Validators
+
+A validator is a classmethod that runs after the type check of the named fields. It returns the value to store,
+or raises `ValueError`.
+
+```python
+from bsonix import validator
+
+
+class Warn(Document, collection="warns"):
+    warns: Field[int] = field(default=0)
+
+    @validator("warns")
+    @classmethod
+    def _cap(cls, value: int) -> int:
+        return min(value, 100)
+```
+
+Validators also run for update values: `Warn.warns.set(500)` stores 100.
+
+## Hooks
+
+`@before_save` runs a method right before `insert()` and `save()` validate and write. It may be async.
+
+```python
+from bsonix import before_save
+
+
+class Config(Document, collection="configs"):
+    prefix: Field[str] = field(default="!")
+
+    @before_save
+    async def _normalize(self) -> None:
+        self.prefix = self.prefix.strip().lower()
+```
+
+## Errors
+
+A failed validation raises `ValidationError`. It collects every problem, not only the first:
+
+```python
+from bsonix import ValidationError
+
+try:
+    await Account(name="", slug="Not A Slug", balance=-5).insert()
+except ValidationError as error:
+    for path, message in error.errors:
+        print(path, message)
+```
+
+## Validating by hand
+
+`doc.validate()` checks a document without writing it.

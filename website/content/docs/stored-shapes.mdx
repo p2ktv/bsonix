@@ -1,0 +1,50 @@
+---
+title: Stored shapes
+description: Generate TypedDicts and JSON Schemas from your models.
+---
+
+## TypedDicts
+
+`bsonix raw` writes the stored shape of every model as a TypedDict, with stored key names and stored types (enums
+as literals of their values, embedded models as their own TypedDicts):
+
+```bash
+bsonix raw app.models -o app/models_raw.py
+bsonix raw app.models -o app/models_raw.py --check   # fail in CI if the file is stale
+```
+
+```python title="app/models_raw.py"
+class WarnRaw(TypedDict):
+    guild: int
+    user: int
+    warns: NotRequired[int]
+    reasons: NotRequired[list[ReasonRaw]]
+```
+
+Use them for [raw reads](/docs/reading#raw-reads), the fastest way to read, and anywhere code handles stored
+documents directly.
+
+A field without a default is required, a field with one is `NotRequired`, since older documents may lack it.
+Override this per field with `field(required=...)`.
+
+### Matching existing TypedDicts
+
+When a codebase already has TypedDicts for its collections, name the generated ones to match:
+
+```python
+class Warn(Document, collection="warns"):
+    class Meta:
+        raw_name = "WarnDict"     # instead of WarnRaw
+        raw_total = False         # every key optional
+```
+
+## JSON Schema
+
+`bsonix schema` writes a JSON Schema (Draft 2020-12) per model, constraints included, for MongoDB's
+`$jsonSchema` validation or for other services that read the same collections:
+
+```bash
+bsonix schema app.models -o schema.json
+```
+
+In code: `json_schema(Warn)` returns the schema as a dict, and `raw_type(Warn)` the TypedDict at runtime.

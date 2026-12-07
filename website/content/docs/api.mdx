@@ -1,0 +1,74 @@
+---
+title: API overview
+description: Everything bsonix exports, grouped by what it is for.
+---
+
+Everything is imported from `bsonix`.
+
+## Models
+
+| Name                  | Purpose                                                        |
+| --------------------- | -------------------------------------------------------------- |
+| `Document`            | A model with its own collection. [Documents](/docs/documents)  |
+| `EmbeddedDocument`    | A model stored inside another one.                             |
+| `Field[T]`            | The annotation of a field.                                     |
+| `field(...)`          | Defaults, key, index and stored shape of a field. [Defaults](/docs/defaults) |
+| `Index(...)`          | An index in `Meta.indexes`. [Indexes](/docs/indexes)           |
+| `validator(*names)`   | A classmethod that checks or normalizes fields. [Validation](/docs/validation) |
+| `before_save`         | A method run before `insert()` and `save()`.                   |
+| `Ge`, `Gt`, `Le`, `Lt`, `Len`, `Regex` | Constraints for `Annotated`.                  |
+| `JsonValue`, `JsonObject` | Types for free-form JSON fields.                           |
+| `migrate(version)`    | A per-document upgrade step. [Migrations](/docs/migrations)    |
+
+## Connecting
+
+| Name                              | Purpose                                                  |
+| --------------------------------- | -------------------------------------------------------- |
+| `connect(uri, database=, models=, create_indexes=)` | Connect and register models. Call once at startup. |
+| `bind(database, models)`          | Register models on an existing `AsyncDatabase`.          |
+| `disconnect()`                    | Close the clients `connect()` created.                   |
+
+## Document methods
+
+| Class methods                                   | Instance methods                    |
+| ----------------------------------------------- | ----------------------------------- |
+| `find`, `find_one`, `get`, `count`, `distinct`  | `insert`, `save`, `update`          |
+| `insert_many`, `replace_one`                    | `delete`, `reload`                  |
+| `update_one`, `update_many`, `find_one_and_update` | `validate`, `to_raw`             |
+| `delete_one`, `delete_many`, `find_one_and_delete` | `pk`                             |
+| `aggregate`, `bulk`, `watch`                    |                                     |
+| `sync_indexes`, `declared_indexes`              |                                     |
+
+## Queries and updates
+
+| Name             | Purpose                                                          |
+| ---------------- | ---------------------------------------------------------------- |
+| `Expr`           | `Model.field` on the class. [Queries](/docs/queries)             |
+| `Filter`         | A typed query; `Filter.raw({...})` for hand-written ones.        |
+| `Sort`           | A sort key, from `-Model.field` or `.desc()`.                    |
+| `Update`         | A typed change; `Update.raw` and `Update.pipeline` escape hatches. [Updates](/docs/updates) |
+| `FindQuery`      | What `find()` returns.                                           |
+| `Aggregation`    | What `aggregate()` returns. [Aggregation](/docs/aggregation)     |
+| `Sum`, `Count`, `Avg`, `Min`, `Max`, `First`, `Last`, `Push`, `AddToSet` | Accumulators. |
+| `Bulk`, `BulkResult` | Batched writes. [Bulk writes](/docs/bulk-writes)             |
+
+## Sessions, errors, streams
+
+| Name                       | Purpose                                                   |
+| -------------------------- | --------------------------------------------------------- |
+| `transaction()`            | A transaction every call inside joins. [Transactions](/docs/transactions) |
+| `run_in_transaction(fn)`   | The same, retried on transient errors.                    |
+| `current_session()`        | The active session, or None.                              |
+| `raising()`                | Let database errors through on quiet models. [Error handling](/docs/errors) |
+| `on_error(listener)`       | Observe errors quiet models swallow.                      |
+| `Change`, `ChangeStream`   | What `watch()` yields. [Change streams](/docs/change-streams) |
+
+## Tooling
+
+| Name                                   | Purpose                                         |
+| -------------------------------------- | ----------------------------------------------- |
+| `Migrations`, `Migration`              | Numbered database migrations.                   |
+| `index_diff`, `sync_indexes`, `IndexDiff` | Compare and fix indexes.                     |
+| `upgrade_stored(model)`                | Rewrite documents below `Meta.version`.         |
+| `raw_type`, `raw_name`, `render_raw_module` | Stored shapes as TypedDicts. [Stored shapes](/docs/stored-shapes) |
+| `json_schema(model)`                   | A model's JSON Schema.                          |
