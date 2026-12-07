@@ -53,6 +53,14 @@ rows[0].note    # raises MissingFieldError
 Reading an unselected field raises instead of returning a default, so a projection can never pass for real data.
 `save()` on a partial document writes only what changed and never overwrites the fields it did not load.
 
+`first_match()` loads only the first list item the filter matched, as a list of one:
+
+```python
+warn = await Warn.find(Warn.reasons.each(Reason.mod) == 7).select(Warn.reasons.first_match()).first()
+```
+
+It also works for a list inside an embedded document; of that document, only the list is loaded then.
+
 ## Raw reads
 
 `raw()` returns the stored dicts without building models: the fastest way to read. Pass the TypedDict that

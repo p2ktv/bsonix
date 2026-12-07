@@ -131,3 +131,8 @@ async def check_05() -> None:
     assert_type(Call.seq, Expr[int, Call])
     assert_type(await Call.update_one(Call.seq == 1, Call.ms.set(1)), bool)
     Note.find(Call.seq == 1)  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
+
+    # Positional updates and projections.
+    assert_type(Warn.reasons.matched(Reason.text), Expr[str, Warn])
+    assert_type(Warn.reasons.first_match(), Expr[list[Reason], Warn])
+    Warn.guild.matched(Reason.text)  # type: ignore[misc, arg-type]  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]

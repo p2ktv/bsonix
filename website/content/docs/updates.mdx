@@ -71,6 +71,20 @@ await Warn.update_one(
 await Warn.update_one(Warn.user == 2, Warn.top.at(Reason.text).set("spam"))  # { "$set": { "top.text": "spam" } }
 ```
 
+## One item of a list
+
+`matched()` changes the list item the filter found (MongoDB's positional `$`). The filter has to match on that
+list, with `any()` or `each()`; the value is checked against the item's field:
+
+```python
+await Warn.update_one(
+    Warn.reasons.any(Reason.mod == 8),
+    Warn.reasons.matched(Reason.text).set("edited"),
+)  # { "$set": { "reasons.$.text": "edited" } }
+```
+
+It works at any depth: `Guild.settings.at(Settings.rules).matched(Rule.runs).inc(1)`.
+
 ## Dict fields
 
 For dicts keyed at runtime, `entry()` targets one key. The value is checked against the dict's value type:

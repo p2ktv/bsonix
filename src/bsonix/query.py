@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 class FindQuery[D: "Document"]:
     """A pending `find`: chain `sort`, `skip` and `limit`, then await `to_list()`, `first()` or iterate it."""
 
-    __slots__ = ("_limit", "_model", "_query", "_selected", "_skip", "_sort")
+    __slots__ = ("_limit", "_model", "_projection", "_query", "_selected", "_skip", "_sort")
 
     def __init__(self, model: type[D], query: Query) -> None:
         self._model = model
@@ -24,6 +24,7 @@ class FindQuery[D: "Document"]:
         self._skip = 0
         self._limit = 0
         self._selected: frozenset[str] | None = None
+        self._projection: dict[str, int] | None = None
 
     @property
     def query(self) -> Query:
@@ -37,15 +38,20 @@ class FindQuery[D: "Document"]:
 
     def select(self, *fields: Expr[Any, D]) -> Self:
         """Load only these fields (and `_id`). Reading another one raises `MissingFieldError`; `save()` writes only
-        what changed, so partial documents never overwrite the fields they lack."""
+        what changed, so partial documents never overwrite the fields they lack.
+
+        Takes top-level fields, and `first_match()` of a list at any depth."""
+        keys: list[str] = []
         for f in fields:
-            if "." in f.key:
-                raise ValueError(f"select() takes top-level fields, not {f.key!r}")
+            if "." in f.key.removesuffix(".$") and not f.key.endswith(".$"):
+                raise ValueError(f"select() takes top-level fields or first_match(), not {f.key!r}")
+            keys.append(f.key)
         always = ["_id", VERSION_KEY] if self._model.__bsonix_version__ else ["_id"]
         # A polymorphic read needs the tag to build the right variant.
         if (tag_field := self._model.__bsonix_tag_field__) is not None:
             always.append(tag_field)
-        self._selected = frozenset({*always, *(f.key for f in fields)})
+        self._selected = frozenset({*always, *(key.split(".", 1)[0] for key in keys)})
+        self._projection = dict.fromkeys([*always, *keys], 1)
         return self
 
     def skip(self, count: int) -> Self:
@@ -100,7 +106,7 @@ class FindQuery[D: "Document"]:
             yield raw
 
     def _cursor(self, *, raw: bool = False) -> Any:  # noqa: ANN401
-        projection: dict[str, int] | None = dict.fromkeys(self._selected, 1) if self._selected is not None else None
+        projection = self._projection
         if raw:
             projection = {**(projection or {}), "_id": 0}
         return self._model.__bsonix_collection__().find(
