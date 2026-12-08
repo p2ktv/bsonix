@@ -95,7 +95,11 @@ def compile_updates(model: type[Model], updates: Iterable[Update[Any]]) -> Query
             raise ValueError(f"{model.__name__}.{update.key} is changed twice in one update")
         owner.__bsonix_resolve__()
         if attr.endswith(ENTRY):
-            value = _entry_value(owner, attr.removesuffix(ENTRY), update, errors)
+            field_attr = attr
+            depth = 0
+            while field_attr.endswith(ENTRY):
+                field_attr, depth = field_attr.removesuffix(ENTRY), depth + 1
+            value = _entry_value(owner, field_attr, depth, update, errors)
             out.setdefault(update.op, {})[update.key] = value
             continue
         value = _value(owner, attr, update, update.key, errors)
@@ -139,13 +143,23 @@ def _value(model: type[Model], attr: str, update: Update[Any], path: str, errors
             return None
 
 
-def _entry_value(model: type[Model], attr: str, update: Update[Any], errors: list[tuple[str, str]]) -> object:
-    # The value is checked as a one-entry dict of the field, which applies the dict's value type.
+def _entry_value(
+    model: type[Model], attr: str, depth: int, update: Update[Any], errors: list[tuple[str, str]]
+) -> object:
+    # The value is checked as the field holding only this entry (nested once per `entry()`), which applies the
+    # dict's value type.
     match update.op:
         case "$set" | "$setOnInsert" | "$min" | "$max":
-            name = update.key.rsplit(".", 1)[1]
-            checked = model.__bsonix_check_field__(attr, {name: update.value}, update.key, errors)
-            return cast("dict[str, object]", checked)[name] if isinstance(checked, dict) else None
+            names = update.key.split(".")[-depth:]
+            wrapped: object = update.value
+            for name in reversed(names):
+                wrapped = {name: wrapped}
+            checked: object = model.__bsonix_check_field__(attr, wrapped, update.key, errors)
+            for name in names:
+                if not isinstance(checked, dict):
+                    return None
+                checked = cast("dict[str, object]", checked)[name]
+            return checked
         case "$unset":
             return ""
         case "$inc":

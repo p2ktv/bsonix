@@ -10,6 +10,7 @@ class Day(Document, collection="days"):
     guild: Field[int]
     counts: Field[dict[str, int]] = field(default_factory=dict)
     names: Field[dict[str, str] | None] = field(default=None)
+    nested: Field[dict[str, dict[str, int]]] = field(default_factory=dict)
 
 
 def test_entry_filters_and_updates_one_key() -> None:
@@ -35,3 +36,10 @@ def test_entry_names_are_checked() -> None:
 def test_entry_and_whole_field_conflict() -> None:
     with pytest.raises(ValueError, match="twice"):
         compile_updates(Day, [Day.counts.entry("1").inc(1), Day.counts.set({})])
+
+
+def test_nested_entries_set_and_check_the_inner_value_type() -> None:
+    update = compile_updates(Day, [Day.nested.entry("a").entry("b").set(3)])
+    assert update == {"$set": {"nested.a.b": 3}}
+    with pytest.raises(ValidationError):
+        compile_updates(Day, [Day.nested.entry("a").entry("b").set("x")])  # type: ignore[arg-type]  # pyright: ignore[reportArgumentType]
