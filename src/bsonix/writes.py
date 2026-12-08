@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, ClassVar, Self, cast
 
 from pymongo import ReturnDocument
@@ -93,15 +93,24 @@ class CollectionOps(Model):
 
     @classmethod
     @guarded(false)
-    async def update_one(cls, where: Filter[Self], *updates: Update[Self], upsert: bool = False) -> bool:
+    async def update_one(
+        cls,
+        where: Filter[Self],
+        *updates: Update[Self],
+        upsert: bool = False,
+        array_filters: Sequence[Mapping[str, Any]] | None = None,
+    ) -> bool:
         """Apply the updates to the first match; returns whether one matched (or was inserted, with `upsert`).
 
         An upsert inserts the filter's equality fields, the updates and the defaults of every other field.
+        `array_filters` go with `Update.raw` paths that name filtered positions (`{"$set": {"hubs.$[h].on": False}}`
+        with `[{"h.id": {"$in": ids}}]`), MongoDB's `arrayFilters`, sent unchecked.
         """
         query, update = cls._update_parts(where, updates, upsert=upsert)
+        filters = list(array_filters) if array_filters is not None else None
         try:
             result = await cls.__bsonix_collection__().update_one(
-                query, update, upsert=upsert, session=current_session()
+                query, update, upsert=upsert, array_filters=filters, session=current_session()
             )
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
@@ -109,11 +118,17 @@ class CollectionOps(Model):
 
     @classmethod
     @guarded(zero)
-    async def update_many(cls, where: Filter[Self], *updates: Update[Self]) -> int:
-        """Apply the updates to every match and return how many changed. Use `Filter.raw({})` to update all."""
+    async def update_many(
+        cls, where: Filter[Self], *updates: Update[Self], array_filters: Sequence[Mapping[str, Any]] | None = None
+    ) -> int:
+        """Apply the updates to every match and return how many changed. Use `Filter.raw({})` to update all.
+        `array_filters`: see `update_one`."""
         query, update = cls._update_parts(where, updates, upsert=False)
+        filters = list(array_filters) if array_filters is not None else None
         try:
-            result = await cls.__bsonix_collection__().update_many(query, update, session=current_session())
+            result = await cls.__bsonix_collection__().update_many(
+                query, update, array_filters=filters, session=current_session()
+            )
         except PyMongoDuplicateKeyError as exc:
             raise DuplicateKeyError(str(exc)) from exc
         return result.modified_count

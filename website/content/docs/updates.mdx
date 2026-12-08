@@ -113,6 +113,17 @@ await Config.update_one(
 )
 ```
 
+To change every list item that matches a condition, name a filtered position in the raw update and pass MongoDB's
+`arrayFilters` as `array_filters` (`update_one` and `update_many`):
+
+```python
+await Config.update_one(
+    Config.id == guild_id,
+    Update.raw({"$set": {"hubs.$[hub].enabled": False}}),
+    array_filters=[{"hub.id": {"$in": removed}}],
+)
+```
+
 `Update.pipeline` takes an update pipeline, for values computed from the stored document in the same write. It must
 be the only update of its write, and upserts add no defaults:
 

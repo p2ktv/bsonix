@@ -18,6 +18,7 @@ from bsonix import (
     DuplicateKeyError,
     MigrationLockedError,
     Migrations,
+    Update,
     cli,
     connect,
     disconnect,
@@ -118,6 +119,20 @@ async def test_watch_with_before_delivers_pre_images(db: AsyncDatabase[dict[str,
     assert [c.operation for c in received] == ["update", "delete"]
     assert received[0].before is not None and received[0].before.warns == 1
     assert received[1].before is not None and received[1].before.warns == 3
+
+
+async def test_array_filters_change_every_matching_item(db: AsyncDatabase[dict[str, Any]]) -> None:
+    await db["warns"].insert_one({"guild": 1, "user": 1, "reasons": [{"mod": 1}, {"mod": 2}, {"mod": 1}]})
+    assert await Warn.update_one(
+        Warn.guild == 1, Update.raw({"$set": {"reasons.$[r].seen": True}}), array_filters=[{"r.mod": 1}]
+    )
+    raw = await db["warns"].find_one({"guild": 1})
+    assert raw is not None
+    assert [item.get("seen") for item in raw["reasons"]] == [True, None, True]
+    changed = await Warn.update_many(
+        Warn.guild == 1, Update.raw({"$unset": {"reasons.$[r].seen": ""}}), array_filters=[{"r.seen": True}]
+    )
+    assert changed == 1
 
 
 async def test_migrations_run_once_across_processes(db: AsyncDatabase[dict[str, Any]]) -> None:

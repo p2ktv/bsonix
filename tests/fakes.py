@@ -210,7 +210,13 @@ class FakeCollection:
         return doc
 
     async def update_one(
-        self, query: dict[str, Any], update: dict[str, Any], *, upsert: bool = False, session: Any = None
+        self,
+        query: dict[str, Any],
+        update: dict[str, Any],
+        *,
+        upsert: bool = False,
+        array_filters: Any = None,
+        session: Any = None,
     ) -> Result:
         self._record("update_one", query, update, upsert=upsert, session=session)
         for doc in self.docs:
@@ -220,7 +226,9 @@ class FakeCollection:
             return Result(upserted_id=self._upsert(query, update)["_id"])
         return Result()
 
-    async def update_many(self, query: dict[str, Any], update: dict[str, Any], *, session: Any = None) -> Result:
+    async def update_many(
+        self, query: dict[str, Any], update: dict[str, Any], *, array_filters: Any = None, session: Any = None
+    ) -> Result:
         self._record("update_many", query, update, session=session)
         found = [doc for doc in self.docs if matches(doc, query)]
         modified = sum(apply_update(doc, update, inserted=False) for doc in found)
