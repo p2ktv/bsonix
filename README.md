@@ -4,6 +4,10 @@ A fully typed async ODM for MongoDB, built on PyMongo's native asyncio client.
 
 **Docs:** https://bsonix.automod.xyz
 
+```bash
+pip install bsonix
+```
+
 ```python
 from typing import Annotated
 

@@ -1,0 +1,42 @@
+---
+title: Versioning
+description: What the public API is, what a release may change, and how features are deprecated.
+---
+
+bsonix follows [Semantic Versioning](https://semver.org). Releases and their changes are listed in the
+[changelog](https://github.com/p2ktv/bsonix/blob/main/CHANGELOG.md).
+
+## The public API
+
+- Every name exported from `bsonix`, with the signatures and behavior these docs describe.
+- The `bsonix` command and its options.
+- The stored format: documents bsonix writes stay readable by later 1.x releases.
+
+Modules other than `bsonix` itself (`bsonix.query`, `bsonix.update`, ...), names starting with an underscore and
+attributes starting with `__bsonix` are internal. They can change in any release.
+
+## What a release may change
+
+| Release            | Example | May contain                                                                 |
+| ------------------ | ------- | --------------------------------------------------------------------------- |
+| Patch              | 1.0.1   | Bug fixes and documentation.                                                |
+| Minor              | 1.1.0   | New features, new deprecations, support for new Python or MongoDB versions. |
+| Major              | 2.0.0   | Removal of deprecated features and other breaking changes.                  |
+
+Inferred types are part of the API: a minor release does not make code that type-checked fail, unless the code
+relied on a typing bug.
+
+## Deprecations
+
+A feature is deprecated in a minor release before it is removed:
+
+1. The docs and the changelog name the replacement.
+2. Using it emits a `DeprecationWarning` and type checkers mark it as deprecated (`@deprecated`).
+3. It is removed in the next major release, at the earliest six months after the deprecation.
+
+Run your tests with `-W error::DeprecationWarning` to catch them early.
+
+## Supported versions
+
+bsonix supports the Python versions that are not end of life, from 3.12, and the MongoDB server versions PyMongo
+supports. Dropping a Python or MongoDB version happens in a minor release and is announced in the changelog.

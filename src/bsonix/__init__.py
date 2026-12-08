@@ -13,6 +13,7 @@ from .bulk import Bulk as Bulk
 from .bulk import BulkResult as BulkResult
 from .changes import Change as Change
 from .changes import ChangeStream as ChangeStream
+from .changes import Operation as Operation
 from .client import bind as bind
 from .client import connect as connect
 from .client import disconnect as disconnect
@@ -83,4 +84,4 @@ from .session import transaction as transaction
 from .update import Update as Update
 from .versioning import migrate as migrate
 
-__version__ = "0.5.0.dev0"
+__version__ = "1.0.0"

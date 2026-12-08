@@ -30,6 +30,7 @@
     "---Reference---",
     "api",
     "exceptions",
-    "performance"
+    "performance",
+    "versioning"
   ]
 }

@@ -3,7 +3,7 @@ title: API overview
 description: Everything bsonix exports, grouped by what it is for.
 ---
 
-Everything is imported from `bsonix`.
+Everything is imported from `bsonix`. These names are the public API; see [Versioning](/docs/versioning).
 
 ## Models
 
@@ -51,6 +51,7 @@ Everything is imported from `bsonix`.
 | `FindQuery`      | What `find()` returns.                                           |
 | `Aggregation`    | What `aggregate()` returns. [Aggregation](/docs/aggregation)     |
 | `Sum`, `Count`, `Avg`, `Min`, `Max`, `First`, `Last`, `Push`, `AddToSet` | Accumulators. |
+| `Accumulator`    | Their common type, for helpers that take any of them.            |
 | `Bulk`, `BulkResult` | Batched writes. [Bulk writes](/docs/bulk-writes)             |
 
 ## Sessions, errors, streams
@@ -63,6 +64,7 @@ Everything is imported from `bsonix`.
 | `raising()`                | Let database errors through on quiet models. [Error handling](/docs/errors) |
 | `on_error(listener)`       | Observe errors quiet models swallow.                      |
 | `Change`, `ChangeStream`   | What `watch()` yields. [Change streams](/docs/change-streams) |
+| `Operation`                | `Change.operation`: insert, update, replace or delete.    |
 
 ## Tooling
 
