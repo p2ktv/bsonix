@@ -78,3 +78,20 @@ async def test_watch_builds_typed_changes(db: FakeDatabase) -> None:
     assert (dict(first.updated), first.removed, dict(first.token)) == ({"warns": 3}, ("top",), {"_data": "1"})
     assert changes[1].document is None
     assert db["warns"].watched == [([{"$match": {"fullDocument.guild": 1}}], {"full_document": "updateLookup"})]
+    assert first.before is None
+
+
+async def test_watch_with_before_delivers_the_previous_document(db: FakeDatabase) -> None:
+    db["warns"].events = [
+        {
+            "_id": {"_data": "1"},
+            "operationType": "delete",
+            "documentKey": {"_id": 7},
+            "fullDocumentBeforeChange": {"_id": 7, "guild": 1, "user": 2, "warns": 3},
+        },
+    ]
+    async with Warn.watch(before=True) as stream:
+        changes: list[Change[Warn]] = [change async for change in stream]
+    assert changes[0].document is None
+    assert changes[0].before is not None and changes[0].before.warns == 3
+    assert db["warns"].watched == [([], {"full_document": "updateLookup", "full_document_before_change": "required"})]

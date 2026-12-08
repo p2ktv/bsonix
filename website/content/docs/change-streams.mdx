@@ -26,6 +26,7 @@ async with Warn.watch(operations=["insert"]) as stream:
 | `operation`  | `"insert"`, `"update"`, `"replace"` or `"delete"`                       |
 | `pk`         | the document's `_id`                                                   |
 | `document`   | the document after the change; None for a delete, or if it is already gone |
+| `before`     | the document before the change, with `before=True`; None for an insert |
 | `updated`    | for updates, the changed fields by stored key                          |
 | `removed`    | for updates, the removed fields                                        |
 | `token`      | the resume token                                                       |
@@ -34,6 +35,17 @@ async with Warn.watch(operations=["insert"]) as stream:
 
 Filters match the document after the change. Deletes have no document, so they only arrive on a stream without
 filters. `operations` limits the kinds of change.
+
+## The previous document
+
+`watch(before=True)` also delivers each document as it was before an update, replace or delete, in
+`change.before`. MongoDB keeps these pre-images only for collections that have them turned on:
+
+```python
+await db.command({"collMod": "warns", "changeStreamPreAndPostImages": {"enabled": True}})
+```
+
+Without that, the stream fails as soon as it opens.
 
 ## Resuming
 

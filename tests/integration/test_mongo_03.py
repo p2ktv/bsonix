@@ -93,6 +93,33 @@ async def test_watch_delivers_typed_changes(db: AsyncDatabase[dict[str, Any]]) -
     assert dict(received[1].updated) == {"warns": 2}
 
 
+async def test_watch_with_before_delivers_pre_images(db: AsyncDatabase[dict[str, Any]]) -> None:
+    if "warns" not in await db.list_collection_names():
+        await db.create_collection("warns")
+    await db.command({"collMod": "warns", "changeStreamPreAndPostImages": {"enabled": True}})
+    w = await Warn(guild=1, user=1, warns=1).insert()
+    received: list[Change[Warn]] = []
+    started = asyncio.Event()
+
+    async def listen() -> None:
+        async with Warn.watch(operations=["update", "delete"], before=True) as stream:
+            started.set()
+            async for change in stream:
+                received.append(change)
+                if len(received) == 2:
+                    return
+
+    task = asyncio.create_task(listen())
+    await started.wait()
+    await asyncio.sleep(0.5)
+    await w.update(Warn.warns.inc(2))
+    await Warn.delete_many(Warn.guild == 1)
+    await asyncio.wait_for(task, timeout=10)
+    assert [c.operation for c in received] == ["update", "delete"]
+    assert received[0].before is not None and received[0].before.warns == 1
+    assert received[1].before is not None and received[1].before.warns == 3
+
+
 async def test_migrations_run_once_across_processes(db: AsyncDatabase[dict[str, Any]]) -> None:
     runs: list[int] = []
 

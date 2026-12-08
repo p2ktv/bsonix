@@ -167,13 +167,18 @@ class Document(CollectionOps):
         *filters: Filter[Self],
         operations: Sequence[Operation] | None = None,
         resume_after: Mapping[str, Any] | None = None,
+        before: bool = False,
     ) -> ChangeStream[Self]:
         """Stream changes to this collection: `async for change in Warn.watch(Warn.guild == 1): ...`.
 
         Filters match the document after the change, so deletes (which have none) only arrive without filters.
+        `before=True` also delivers the document as it was before each update, replace and delete
+        (`Change.before`); the collection needs `changeStreamPreAndPostImages` enabled, or the stream fails.
         Needs a replica set or sharded cluster.
         """
         options: dict[str, Any] = {"full_document": "updateLookup"}
+        if before:
+            options["full_document_before_change"] = "required"
         if resume_after is not None:
             options["resume_after"] = resume_after
         return ChangeStream(cls, change_pipeline(cls._where(filters), operations), options)

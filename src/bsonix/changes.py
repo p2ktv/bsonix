@@ -24,6 +24,8 @@ class Change[D: "Document"]:
     pk: Any
     # The document after the change; None for a delete, or when it was deleted before the lookup.
     document: D | None
+    # The document before the change, on streams opened with `watch(before=True)`; None for an insert.
+    before: D | None
     # For updates: the changed and removed fields by their stored keys.
     updated: Mapping[str, Any]
     removed: tuple[str, ...]
@@ -67,11 +69,13 @@ class ChangeStream[D: "Document"]:
             if operation not in _OPERATIONS:
                 continue
             full = raw.get("fullDocument")
+            previous = raw.get("fullDocumentBeforeChange")
             description = cast("dict[str, Any]", raw.get("updateDescription") or {})
             yield Change(
                 operation=operation,
                 pk=cast("dict[str, Any]", raw.get("documentKey") or {}).get("_id"),
                 document=build(cast("dict[str, Any]", full)) if isinstance(full, dict) else None,
+                before=build(cast("dict[str, Any]", previous)) if isinstance(previous, dict) else None,
                 updated=cast("dict[str, Any]", description.get("updatedFields") or {}),
                 removed=tuple(cast("list[str]", description.get("removedFields") or [])),
                 token=cast("dict[str, Any]", raw["_id"]),
